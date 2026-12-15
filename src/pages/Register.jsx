@@ -53,18 +53,14 @@ const Register = () => {
     e.preventDefault();
     setError('');
 
-    const clean = (formData.phone || '').replace(/\D/g, '').slice(-10);
-    if (!clean || clean.length < 10) {
-      setError('Please enter a valid 10-digit mobile number.');
+    if (!formData.name || !formData.name.trim()) {
+      setError('Please enter your full name.');
       return;
     }
 
-    if (formData.password && formData.password.length < 6) {
-      setError('Please create a password with at least 6 characters.');
-      return;
-    }
-    if (formData.password && formData.password !== formData.confirmPassword) {
-      setError('Passwords do not match. Please re-enter.');
+    const clean = (formData.phone || '').replace(/\D/g, '').slice(-10);
+    if (!clean || clean.length < 10) {
+      setError('Please enter a valid 10-digit mobile number.');
       return;
     }
 
@@ -110,7 +106,7 @@ const Register = () => {
               Saved Live in Supabase Database
             </div>
             <p style={{ fontSize: '13px', color: 'var(--slate-500)', marginBottom: '24px' }}>
-              You can now sign in using your mobile number: <strong>{successInfo.phone}</strong> and your password.
+              You can now sign in using your mobile number: <strong>{successInfo.phone}</strong> and password: <strong>{String(successInfo.phone || '').slice(-3)}@ced</strong>.
             </p>
             <button className="btn btn-primary" onClick={() => { setSuccessInfo(null); navigate('login'); }}>
               Go to Sign In
@@ -141,14 +137,6 @@ const Register = () => {
               <div className="form-field">
                 <label>Email Address</label>
                 <input id="email" type="email" placeholder="e.g. student@annauniv.edu" value={formData.email} onChange={handleChange} />
-              </div>
-              <div className="form-field">
-                <label>Create Password <span className="req">*</span></label>
-                <input id="password" type="password" placeholder="At least 6 characters" value={formData.password} onChange={handleChange} required minLength={6} />
-              </div>
-              <div className="form-field">
-                <label>Confirm Password <span className="req">*</span></label>
-                <input id="confirmPassword" type="password" placeholder="Re-enter password" value={formData.confirmPassword} onChange={handleChange} required minLength={6} />
               </div>
             </div>
 

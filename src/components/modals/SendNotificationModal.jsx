@@ -29,7 +29,7 @@ const TEMPLATES = [
     label: 'Grant Sanction Approved',
     title: 'CED Grant Sanction Letter Issued',
     type: 'success',
-    text: 'Your CED Student Founder Grant funding has been sanctioned by Anna University. View your milestone breakdown and disbursement status in Grant Money.',
+    text: 'Your CED Student Founder Grant funding has been sanctioned by Anna University. View your grant breakdown and disbursement status in Grant Money.',
     page: 'myGrant'
   }
 ];
@@ -273,7 +273,7 @@ const SendNotificationModal = () => {
               <option value="myDashboard">Home &amp; Status</option>
               <option value="myDocuments">Uploaded Documents</option>
               <option value="myApplication">My Application Details</option>
-              <option value="myGrant">Grant Money &amp; Milestones</option>
+              <option value="myGrant">Grant Money &amp; Disbursements</option>
               <option value="myTeam">My Team</option>
             </select>
           </div>

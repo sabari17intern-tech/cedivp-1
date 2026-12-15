@@ -12,16 +12,16 @@ const STAGE_PAGE_MAP = {
   ced_final: { page: 'evaluations', label: 'Final Evaluation Panel' },
   edi_evaluation: { page: 'edi', label: 'Grant Review Committee (EDI)' },
   approval: { page: 'grants', label: 'Voucher 1 (Sanctions & Approval)' },
-  grant_phase1: { page: 'grants', label: 'Milestone Phase 1 Disbursements' },
-  grant_phase2: { page: 'grants', label: 'Milestone Phase 2 Disbursements' },
-  grant_phase3: { page: 'grants', label: 'Milestone Phase 3 Disbursements' },
+  grant_phase1: { page: 'grants', label: 'Phase 1 Grant Disbursements' },
+  grant_phase2: { page: 'grants', label: 'Phase 2 Grant Disbursements' },
+  grant_phase3: { page: 'grants', label: 'Phase 3 Grant Disbursements' },
   completed: { page: 'startups', label: 'Voucher 2 (Completed Startups)' },
   // Compatibility aliases
   grant_review: { page: 'edi', label: 'Grant Review Committee (EDI)' },
   grant_approval: { page: 'grants', label: 'Voucher 1 (Sanctions & Approval)' },
-  phase1: { page: 'grants', label: 'Milestone Phase 1 Disbursements' },
-  phase2: { page: 'grants', label: 'Milestone Phase 2 Disbursements' },
-  phase3: { page: 'grants', label: 'Milestone Phase 3 Disbursements' }
+  phase1: { page: 'grants', label: 'Phase 1 Grant Disbursements' },
+  phase2: { page: 'grants', label: 'Phase 2 Grant Disbursements' },
+  phase3: { page: 'grants', label: 'Phase 3 Grant Disbursements' }
 };
 
 const WorkflowPipeline = () => {

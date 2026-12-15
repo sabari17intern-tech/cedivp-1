@@ -6,9 +6,9 @@ export const STAGES = [
   { key: 'ced_final', label: 'CED Final Evaluation', short: 'Final Eval', pct: 55 },
   { key: 'edi_evaluation', label: 'Grant Review', short: 'Review', pct: 65 },
   { key: 'approval', label: 'Voucher 1', short: 'Voucher 1', pct: 75 },
-  { key: 'grant_phase1', label: 'Milestone Phase 1', short: 'Milestone Phase 1', pct: 85 },
-  { key: 'grant_phase2', label: 'Milestone Phase 2', short: 'Milestone Phase 2', pct: 92 },
-  { key: 'grant_phase3', label: 'Milestone Phase 3', short: 'Milestone Phase 3', pct: 97 },
+  { key: 'grant_phase1', label: 'Phase 1', short: 'Phase 1', pct: 85 },
+  { key: 'grant_phase2', label: 'Phase 2', short: 'Phase 2', pct: 92 },
+  { key: 'grant_phase3', label: 'Phase 3', short: 'Phase 3', pct: 97 },
   { key: 'completed', label: 'Voucher 2', short: 'Voucher 2', pct: 100 },
 ];
 
@@ -167,4 +167,66 @@ export function isSameCollege(c1, c2) {
   const s1 = String(c1).toLowerCase().replace(/[^a-z0-9]/g, '');
   const s2 = String(c2).toLowerCase().replace(/[^a-z0-9]/g, '');
   return s1.length > 2 && (s1 === s2 || s1.includes(s2) || s2.includes(s1));
+}
+
+export function normalizePhone10(val) {
+  if (!val) return '';
+  const digits = String(val).replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : '';
+}
+
+/**
+ * Resolve the logged-in student's own application in strict priority order:
+ * 1. Exact linkedApplicationId (verified not to belong to a different person)
+ * 2. Exact linkedMemberId
+ * 3. Exact 10-digit mobile number (never matches empty/non-digit strings)
+ * 4. Exact email address
+ * Never falls back to matching by applicantName alone or returning a team leader's page.
+ */
+export function resolveStudentApplication(applications, currentUser) {
+  if (!Array.isArray(applications) || !currentUser) return null;
+
+  const userPhone = normalizePhone10(currentUser.phone) || normalizePhone10(currentUser.username);
+  const userEmail = currentUser.email ? String(currentUser.email).trim().toLowerCase() : '';
+  const userName = currentUser.name ? String(currentUser.name).trim().toLowerCase() : '';
+
+  const belongsToUser = (a) => {
+    if (!a) return false;
+    const appPhone = normalizePhone10(a.phone);
+    const appEmail = a.email ? String(a.email).trim().toLowerCase() : '';
+    const appName = a.applicantName ? String(a.applicantName).trim().toLowerCase() : '';
+    if (userPhone && appPhone && userPhone === appPhone) return true;
+    if (userEmail && appEmail && userEmail === appEmail) return true;
+    // Only allow name-only match when neither phone nor email conflicts
+    const phoneConflicts = Boolean(userPhone && appPhone && userPhone !== appPhone);
+    const emailConflicts = Boolean(userEmail && appEmail && userEmail !== appEmail);
+    if (!phoneConflicts && !emailConflicts && userName && appName && userName === appName) return true;
+    // If user has no identifying info to conflict, allow linked ID
+    if (!userPhone && !userEmail && !userName) return true;
+    return false;
+  };
+
+  const linkedAppId = currentUser.linkedApplicationId ? String(currentUser.linkedApplicationId).trim().toLowerCase() : '';
+  if (linkedAppId) {
+    const byAppId = applications.find(a => a && a.applicationId && String(a.applicationId).trim().toLowerCase() === linkedAppId);
+    if (byAppId && belongsToUser(byAppId)) return byAppId;
+  }
+
+  const linkedMemId = currentUser.linkedMemberId ? String(currentUser.linkedMemberId).trim().toLowerCase() : '';
+  if (linkedMemId) {
+    const byMemId = applications.find(a => a && a.memberId && String(a.memberId).trim().toLowerCase() === linkedMemId);
+    if (byMemId && belongsToUser(byMemId)) return byMemId;
+  }
+
+  if (userPhone) {
+    const byPhone = applications.find(a => a && normalizePhone10(a.phone) === userPhone);
+    if (byPhone) return byPhone;
+  }
+
+  if (userEmail) {
+    const byEmail = applications.find(a => a && a.email && String(a.email).trim().toLowerCase() === userEmail);
+    if (byEmail) return byEmail;
+  }
+
+  return null;
 }

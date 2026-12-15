@@ -1,5 +1,5 @@
 import { supabase } from './supabase.js';
-import { pad, todayISO, DEFAULT_BATCHES, CURRENT_BATCH, STAGES, STAGE_MAP, STAGE_KEYS, stageIndex } from './utils.js';
+import { pad, todayISO, DEFAULT_BATCHES, CURRENT_BATCH, STAGES, STAGE_MAP, STAGE_KEYS, stageIndex, normalizePhone10 } from './utils.js';
 import initialData from './initialData.json' with { type: 'json' };
 
 export const DB_KEY = 'sharan_ivp_db_v6';
@@ -66,86 +66,6 @@ export const ROUND2_CRITERIA = [
   },
 ];
 
-export const DEFAULT_CED_MILESTONE_TOPICS = [
-  {
-    id: 'MS-M01',
-    month: 1,
-    topic: 'Requirement Finalization',
-    description: 'Freeze requirements for all 7 modules; define KPIs and benchmarking.',
-    phaseKey: 'phase1'
-  },
-  {
-    id: 'MS-M02',
-    month: 2,
-    topic: 'Concept & Architecture',
-    description: 'System architecture diagrams, CAD concepts, block diagrams.',
-    phaseKey: 'phase1'
-  },
-  {
-    id: 'MS-M03',
-    month: 3,
-    topic: 'Procurement Phase',
-    description: 'Procurement of sensors, controllers, actuators, raw materials.',
-    phaseKey: 'phase1'
-  },
-  {
-    id: 'MS-M04',
-    month: 4,
-    topic: 'Mechanical Prototype V1',
-    description: 'Fabrication of drivetrain, towing structure, knuckle prototype.',
-    phaseKey: 'phase1'
-  },
-  {
-    id: 'MS-M05',
-    month: 5,
-    topic: 'Electronics Prototype V1',
-    description: 'LoRa, MPU module, rollover circuitry & firmware bench testing.',
-    phaseKey: 'phase2'
-  },
-  {
-    id: 'MS-M06',
-    month: 6,
-    topic: 'Vehicle Integration',
-    description: 'Integration of modules onto ATV; wiring & dashboard telemetry.',
-    phaseKey: 'phase2'
-  },
-  {
-    id: 'MS-M07',
-    month: 7,
-    topic: 'Adaptive Suspension Prototype',
-    description: 'Servo-stepper FOX shock control; terrain logic programming.',
-    phaseKey: 'phase2'
-  },
-  {
-    id: 'MS-M08',
-    month: 8,
-    topic: 'Field Testing',
-    description: 'Climb, towing, vibration & telemetry validation; failure reports.',
-    phaseKey: 'phase2'
-  },
-  {
-    id: 'MS-M09',
-    month: 9,
-    topic: 'Prototype V2 Release',
-    description: 'Redesigned structural components & refined electronics.',
-    phaseKey: 'phase3'
-  },
-  {
-    id: 'MS-M10',
-    month: 10,
-    topic: 'Pre-Commercial Validation',
-    description: 'Endurance & terrain validation.',
-    phaseKey: 'phase3'
-  },
-  {
-    id: 'MS-M11',
-    month: 11,
-    topic: 'Final Demonstration',
-    description: 'Licensing documentation, CAD/FEA pack, patent drafts.',
-    phaseKey: 'phase3'
-  }
-];
-
 export function emptyDB() {
   if (initialData && Array.isArray(initialData.applications) && initialData.applications.length > 0) {
     return repairDB(JSON.parse(JSON.stringify(initialData)));
@@ -177,7 +97,6 @@ export function emptyDB() {
     notifications: [],
     emailLogins: [],
     loginLogs: [],
-    milestoneTopics: DEFAULT_CED_MILESTONE_TOPICS.slice(),
     docSeq: 0,
     notifSeq: 0,
     slotSeq: 0,
@@ -198,7 +117,10 @@ export const LEGACY_STAGE_MAP = {
   edi_forwarding: 'grant_review',
   ced_pitching: 'ced_final',
   ced_decision: 'ced_final',
-  pitching: 'ced_evaluation'
+  pitching: 'ced_evaluation',
+  phase1: 'grant_phase1',
+  phase2: 'grant_phase2',
+  phase3: 'grant_phase3'
 };
 
 export function repairDB(db) {
@@ -213,9 +135,6 @@ export function repairDB(db) {
   if (!Array.isArray(db.messages)) db.messages = [];
   if (!Array.isArray(db.emailLogins)) db.emailLogins = [];
   if (!Array.isArray(db.loginLogs)) db.loginLogs = [];
-  if (!Array.isArray(db.milestoneTopics) || db.milestoneTopics.length === 0) {
-    db.milestoneTopics = DEFAULT_CED_MILESTONE_TOPICS.slice();
-  }
 
   // Ensure admin user exists
   if (!db.users.some(u => u.username === 'admin')) {
@@ -328,12 +247,12 @@ export function repairDB(db) {
     if (!Array.isArray(a.history)) { a.history = []; fixed++; }
 
     // Ensure corresponding user exists in db.users with password (last 3 digits of phone + @ced)
-    const cleanPhone = (a.phone || '').replace(/\D/g, '').slice(-10);
-    if (cleanPhone && cleanPhone.length >= 3) {
+    const cleanPhone = normalizePhone10(a.phone);
+    if (cleanPhone && cleanPhone.length === 10) {
       const fixedPassword = cleanPhone.slice(-3) + '@ced';
       const existingUser = db.users.find(u => 
         u.username === cleanPhone || 
-        (u.phone && String(u.phone).replace(/\D/g, '').slice(-10) === cleanPhone)
+        normalizePhone10(u.phone) === cleanPhone
       );
 
       if (existingUser) {
@@ -347,8 +266,21 @@ export function repairDB(db) {
           a.applicantName = existingUser.name;
         }
         existingUser.role = 'applicant';
-        existingUser.linkedApplicationId = a.applicationId;
-        existingUser.linkedMemberId = a.memberId;
+        const linkedApp = existingUser.linkedApplicationId
+          ? db.applications.find(app => app.applicationId === existingUser.linkedApplicationId)
+          : null;
+        const linkedBelongsToUser = linkedApp && (
+          normalizePhone10(linkedApp.phone) === cleanPhone ||
+          (existingUser.email && linkedApp.email && existingUser.email.trim().toLowerCase() === linkedApp.email.trim().toLowerCase()) ||
+          (!isPlaceholder(existingUser.name) && !isPlaceholder(linkedApp.applicantName) && existingUser.name.trim().toLowerCase() === linkedApp.applicantName.trim().toLowerCase())
+        );
+        if (!existingUser.linkedApplicationId || !linkedBelongsToUser) {
+          existingUser.linkedApplicationId = a.applicationId;
+          existingUser.linkedMemberId = a.memberId;
+        }
+        if (!existingUser.linkedMemberId) {
+          existingUser.linkedMemberId = a.memberId;
+        }
         existingUser.phone = cleanPhone;
       } else {
         db.users.push({
@@ -365,10 +297,10 @@ export function repairDB(db) {
     }
   });
 
-  // Also sync any members who have phones
+  // Also sync any members who have valid 10-digit phones
   (db.members || []).forEach(m => {
-    const cleanPhone = (m.phone || '').replace(/\D/g, '').slice(-10);
-    if (cleanPhone && cleanPhone.length >= 3 && !db.users.some(u => u.username === cleanPhone)) {
+    const cleanPhone = normalizePhone10(m.phone);
+    if (cleanPhone && cleanPhone.length === 10 && !db.users.some(u => u.username === cleanPhone)) {
       db.users.push({
         username: cleanPhone,
         password: cleanPhone.slice(-3) + '@ced',
@@ -382,9 +314,33 @@ export function repairDB(db) {
     }
   });
 
-  // Ensure all existing applicant users have a password (fallback only if missing)
+  // Ensure all existing applicant users have a password and never stay linked to another student's application
   const appMap = new Map((db.applications || []).map(a => [a.applicationId, a]));
   db.users.forEach(u => {
+    if (u.role === 'applicant' && u.linkedApplicationId) {
+      const linkedApp = appMap.get(u.linkedApplicationId);
+      if (linkedApp) {
+        const uPhone = normalizePhone10(u.phone) || normalizePhone10(u.username);
+        const aPhone = normalizePhone10(linkedApp.phone);
+        const uEmail = u.email ? String(u.email).trim().toLowerCase() : '';
+        const aEmail = linkedApp.email ? String(linkedApp.email).trim().toLowerCase() : '';
+        const uName = !isPlaceholder(u.name) ? String(u.name).trim().toLowerCase() : '';
+        const aName = !isPlaceholder(linkedApp.applicantName) ? String(linkedApp.applicantName).trim().toLowerCase() : '';
+        const phoneMatch = Boolean(uPhone && aPhone && uPhone === aPhone);
+        const emailMatch = Boolean(uEmail && aEmail && uEmail === aEmail);
+        const phoneConflicts = Boolean(uPhone && aPhone && uPhone !== aPhone);
+        const emailConflicts = Boolean(uEmail && aEmail && uEmail !== aEmail);
+        const nameMatch = Boolean(!phoneConflicts && !emailConflicts && uName && aName && uName === aName);
+        if (!phoneMatch && !emailMatch && !nameMatch && (uPhone || uEmail || uName)) {
+          const ownApp = (uPhone && db.applications.find(a => normalizePhone10(a.phone) === uPhone)) ||
+            (uEmail && db.applications.find(a => a.email && String(a.email).trim().toLowerCase() === uEmail)) ||
+            null;
+          u.linkedApplicationId = ownApp ? ownApp.applicationId : '';
+          u.linkedMemberId = ownApp ? (ownApp.memberId || '') : '';
+          fixed++;
+        }
+      }
+    }
     if (u.role === 'applicant' && !u.password) {
       const app = u.linkedApplicationId ? appMap.get(u.linkedApplicationId) : null;
       const candidatePhone = (u.phone && u.phone.replace(/\D/g, '').length >= 3)

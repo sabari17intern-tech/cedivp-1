@@ -156,7 +156,12 @@ const Drawer = () => {
     if (cleanPhone || editFormData.applicantName) {
       const uPhone = cleanPhone || (app.phone || '').replace(/\D/g, '').slice(-10);
       const fixedPassword = uPhone ? uPhone.slice(-3) + '@ced' : '';
-      const uIdx = updatedUsers.findIndex(u => (app.applicationId && u.linkedApplicationId === app.applicationId) || (uPhone && u.username === uPhone));
+      let uIdx = uPhone
+        ? updatedUsers.findIndex(u => u.username === uPhone || (u.phone || '').replace(/\D/g, '').slice(-10) === uPhone)
+        : -1;
+      if (uIdx === -1 && app.applicationId) {
+        uIdx = updatedUsers.findIndex(u => u.linkedApplicationId === app.applicationId && (!uPhone || !(u.phone || '').replace(/\D/g, '').slice(-10)));
+      }
       if (uIdx >= 0) {
         updatedUsers[uIdx] = {
           ...updatedUsers[uIdx],
@@ -1513,7 +1518,7 @@ const Drawer = () => {
                           Funding Application Detailed Budget Template
                         </div>
                         <div style={{ fontSize: '11.5px', color: 'var(--slate-400)' }}>
-                          Line-item budget and expenditure milestones
+                          Line-item budget and expenditure plan
                         </div>
                       </div>
                     </div>
@@ -1882,16 +1887,16 @@ const Drawer = () => {
                 )}
               </div>
 
-              {/* 3 Milestone Release Phases */}
+              {/* 3 Grant Release Phases */}
               <h4 style={{ fontSize: '14.5px', marginBottom: '12px', color: 'var(--navy-900)' }}>
-                3-Phase Grant Milestone Releases
+                3-Phase Grant Releases
               </h4>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', marginBottom: '20px' }}>
                 {[
-                  { key: 'phase1', name: 'Milestone Phase 1: Initial Release (40%)', pct: 0.4 },
-                  { key: 'phase2', name: 'Milestone Phase 2: Mid-term Milestone (40%)', pct: 0.4 },
-                  { key: 'phase3', name: 'Milestone Phase 3: Final Product / Demo (20%)', pct: 0.2 }
+                  { key: 'phase1', name: 'Phase 1: Initial Release (40%)', pct: 0.4 },
+                  { key: 'phase2', name: 'Phase 2: Mid-term Release (40%)', pct: 0.4 },
+                  { key: 'phase3', name: 'Phase 3: Final Release (20%)', pct: 0.2 }
                 ].map(({ key, name, pct }) => {
                   const pData = (app.grant && app.grant[key]) || {};
                   const isReleased = pData.status === 'released';
@@ -1939,30 +1944,6 @@ const Drawer = () => {
                             <div>
                               <span style={{ color: 'var(--slate-400)' }}>Remarks: </span>
                               <span>{pData.remarks}</span>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {app.milestones && app.milestones[key] && (app.milestones[key].deliverableTitle || app.milestones[key].progressDescription || app.milestones[key].proofLink) && (
-                        <div style={{ background: '#F8FAFC', padding: '10px 14px', borderRadius: '6px', fontSize: '12px', marginTop: '10px', border: '1px solid var(--slate-200)' }}>
-                          <div style={{ fontWeight: 700, color: 'var(--navy-900)', marginBottom: '4px' }}>
-                            Founder Submitted Milestone Details:
-                          </div>
-                          {app.milestones[key].deliverableTitle && (
-                            <div><strong>Deliverable:</strong> {app.milestones[key].deliverableTitle}</div>
-                          )}
-                          {app.milestones[key].progressDescription && (
-                            <div style={{ marginTop: '2px', color: 'var(--slate-700)' }}>
-                              <strong>Progress:</strong> {app.milestones[key].progressDescription}
-                            </div>
-                          )}
-                          {app.milestones[key].proofLink && (
-                            <div style={{ marginTop: '2px' }}>
-                              <strong>Proof Link: </strong>
-                              <a href={app.milestones[key].proofLink} target="_blank" rel="noreferrer" style={{ color: 'var(--cyan-700)' }}>
-                                {app.milestones[key].proofLink}
-                              </a>
                             </div>
                           )}
                         </div>
@@ -2015,7 +1996,7 @@ const Drawer = () => {
                         <label>Remarks</label>
                         <input
                           type="text"
-                          placeholder="e.g. Transferred to founder account after milestone review"
+                          placeholder="e.g. Transferred to founder account after grant review"
                           value={phaseFormData.remarks}
                           onChange={e => setPhaseFormData({ ...phaseFormData, remarks: e.target.value })}
                         />

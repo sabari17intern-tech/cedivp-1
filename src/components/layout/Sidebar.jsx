@@ -1,6 +1,7 @@
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../common/Icon';
+import { resolveStudentApplication } from '../../services/utils';
 
 const ADMIN_NAV = [
   { key: 'workflow', label: 'Workflow', icon: 'workflow' },
@@ -8,7 +9,6 @@ const ADMIN_NAV = [
   { key: 'applications', label: 'Applications', icon: 'applications' },
   { key: 'evaluations', label: 'Evaluations', icon: 'evaluations' },
   { key: 'reviewers', label: 'Reviewer Activity', icon: 'userCheck' },
-  { key: 'milestones', label: 'Milestones', icon: 'target' },
   { key: 'edi', label: 'Grant Review', icon: 'edi' },
   { key: 'grants', label: 'Grants', icon: 'grants' },
   { key: 'analytics', label: 'Analytics', icon: 'chart' },
@@ -34,12 +34,7 @@ const Sidebar = ({ isOpen, onClose }) => {
   const isAdmin = currentUser.role === 'admin';
   const navItems = isAdmin ? ADMIN_NAV : APPLICANT_NAV;
 
-  const userApp = !isAdmin ? (db?.applications || []).find(a => 
-    (currentUser?.linkedApplicationId && a.applicationId === currentUser.linkedApplicationId) ||
-    (a.phone && currentUser?.username && a.phone.replace(/\D/g, '').slice(-10) === currentUser.username.replace(/\D/g, '').slice(-10)) ||
-    (currentUser?.email && a.email && a.email.toLowerCase() === currentUser.email.toLowerCase()) ||
-    (currentUser?.name && a.applicantName === currentUser.name)
-  ) : null;
+  const userApp = !isAdmin ? resolveStudentApplication(db?.applications, currentUser) : null;
 
   const effectiveName = (!isAdmin && userApp?.applicantName) ? userApp.applicantName : (currentUser.name || 'User');
   const initials = effectiveName

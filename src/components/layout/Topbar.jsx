@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../common/Icon';
-import { fmtRelative, stageIndex } from '../../services/utils';
+import { fmtRelative, stageIndex, resolveStudentApplication } from '../../services/utils';
 
 const Topbar = ({ onToggleSidebar }) => {
   const { db, currentUser, navigate, openDrawer, openModal, markNotificationRead } = useAuth();
@@ -16,11 +16,7 @@ const Topbar = ({ onToggleSidebar }) => {
   const isAdmin = currentUser.role === 'admin';
 
   // Find student's application if applicant
-  const userApp = !isAdmin ? (db.applications || []).find(a => 
-    (currentUser?.linkedApplicationId && a.applicationId === currentUser.linkedApplicationId) ||
-    (a.phone && currentUser?.username && a.phone.replace(/\D/g, '').slice(-10) === currentUser.username.replace(/\D/g, '').slice(-10)) ||
-    (currentUser?.name && a.applicantName === currentUser.name)
-  ) : null;
+  const userApp = !isAdmin ? resolveStudentApplication(db.applications, currentUser) : null;
 
   // Filter relevant notifications
   const relevantNotifs = (db.notifications || []).filter(n => {

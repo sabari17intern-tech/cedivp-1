@@ -1,13 +1,10 @@
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { resolveStudentApplication } from '../../services/utils';
 
 const MyTeam = () => {
   const { db, currentUser } = useAuth();
-  const app = (db.applications || []).find(a => 
-    (currentUser?.linkedApplicationId && a.applicationId === currentUser.linkedApplicationId) ||
-    (a.phone && currentUser?.username && a.phone.replace(/\D/g, '').slice(-10) === currentUser.username.replace(/\D/g, '').slice(-10)) ||
-    (currentUser?.name && a.applicantName === currentUser.name)
-  );
+  const app = resolveStudentApplication(db.applications, currentUser);
 
   return (
     <div>

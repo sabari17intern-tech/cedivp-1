@@ -1,16 +1,12 @@
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../../components/common/Icon';
-import { fmtRelative, stageIndex, fmtDate } from '../../services/utils';
+import { fmtRelative, stageIndex, fmtDate, resolveStudentApplication } from '../../services/utils';
 
 const MyNotifications = () => {
   const { db, currentUser, navigate, markNotificationRead } = useAuth();
 
-  const userApp = (db.applications || []).find(a => 
-    (currentUser?.linkedApplicationId && a.applicationId === currentUser.linkedApplicationId) ||
-    (a.phone && currentUser?.username && a.phone.replace(/\D/g, '').slice(-10) === currentUser.username.replace(/\D/g, '').slice(-10)) ||
-    (currentUser?.name && a.applicantName === currentUser.name)
-  );
+  const userApp = resolveStudentApplication(db.applications, currentUser);
 
   const notifications = (db.notifications || []).filter(n => {
     if (!userApp) return true;

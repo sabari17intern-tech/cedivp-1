@@ -143,7 +143,7 @@ const Login = () => {
             Centre for Entrepreneurship Development &middot; Anna University
           </p>
           <p style={{ color: 'var(--slate-300)', marginTop: '16px', fontSize: '14px', maxWidth: '500px', lineHeight: 1.6 }}>
-            Comprehensive incubation & grant management system supporting student founders with up to ₹3,00,000 grant funding, multi-stage evaluation, and milestone releases.
+            Comprehensive incubation & grant management system supporting student founders with up to ₹3,00,000 grant funding, multi-stage evaluation, and grant releases.
           </p>
         </div>
 
@@ -217,7 +217,7 @@ const Login = () => {
             <div style={{ marginBottom: '18px' }}>
               <h2 style={{ fontSize: '24px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>Student Sign In</h2>
               <p style={{ color: 'var(--slate-500)', fontSize: '13.5px', marginTop: '6px' }}>
-                Access your grant application, status, and milestone disbursement
+                Access your grant application, status, and grant disbursement
               </p>
             </div>
 

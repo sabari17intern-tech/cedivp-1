@@ -1,17 +1,12 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../../components/common/Icon';
-import { cleanAppId, stageLabel, todayISO } from '../../services/utils';
+import { cleanAppId, stageLabel, todayISO, resolveStudentApplication } from '../../services/utils';
 
 const MyProfile = () => {
   const { db, updateDb, currentUser, setCurrentUser, navigate, showToast } = useAuth();
   
-  const app = (db.applications || []).find(a => 
-    (currentUser?.linkedApplicationId && a.applicationId === currentUser.linkedApplicationId) ||
-    (a.phone && currentUser?.username && a.phone.replace(/\D/g, '').slice(-10) === currentUser.username.replace(/\D/g, '').slice(-10)) ||
-    (currentUser?.email && a.email && a.email.toLowerCase() === currentUser.email.toLowerCase()) ||
-    (currentUser?.name && a.applicantName === currentUser.name)
-  );
+  const app = resolveStudentApplication(db.applications, currentUser);
 
   const displayName = app?.applicantName || currentUser?.name || 'Student';
   const [isEditingName, setIsEditingName] = useState(false);
@@ -89,10 +84,12 @@ const MyProfile = () => {
 
     // 3. Update user record
     let updatedUsers = [...(db.users || [])];
-    const uIdx = updatedUsers.findIndex(u => 
-      (app?.applicationId && u.linkedApplicationId === app.applicationId) || 
-      (cleanPhone && (u.username || '').replace(/\D/g, '').slice(-10) === cleanPhone)
-    );
+    let uIdx = cleanPhone
+      ? updatedUsers.findIndex(u => (u.username || '').replace(/\D/g, '').slice(-10) === cleanPhone || (u.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone)
+      : -1;
+    if (uIdx === -1 && app?.applicationId) {
+      uIdx = updatedUsers.findIndex(u => u.linkedApplicationId === app.applicationId && (!cleanPhone || !(u.phone || '').replace(/\D/g, '').slice(-10)));
+    }
     if (uIdx >= 0) {
       updatedUsers[uIdx] = {
         ...updatedUsers[uIdx],

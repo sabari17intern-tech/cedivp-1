@@ -1,17 +1,13 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../../components/common/Icon';
-import { DOCUMENT_SPECS, getDocLink } from '../Admin/DocumentsView';
-import { todayISO } from '../../services/utils';
+import { STUDENT_DOCUMENT_SPECS, getDocLink } from '../Admin/DocumentsView';
+import { todayISO, resolveStudentApplication } from '../../services/utils';
 
 const MyDocuments = () => {
   const { db, updateDb, currentUser, showToast } = useAuth();
 
-  const app = (db.applications || []).find(a => 
-    (currentUser?.linkedApplicationId && a.applicationId === currentUser.linkedApplicationId) ||
-    (a.phone && currentUser?.username && a.phone.replace(/\D/g, '').slice(-10) === currentUser.username.replace(/\D/g, '').slice(-10)) ||
-    (currentUser?.name && a.applicantName === currentUser.name)
-  );
+  const app = resolveStudentApplication(db.applications, currentUser);
 
   const [editingKey, setEditingKey] = useState(null);
   const [tempLink, setTempLink] = useState('');
@@ -35,7 +31,7 @@ const MyDocuments = () => {
       return;
     }
 
-    const spec = DOCUMENT_SPECS.find(d => d.key === key);
+    const spec = STUDENT_DOCUMENT_SPECS.find(d => d.key === key);
     const specName = spec ? spec.name : key;
     const curData = app.data || {};
 
@@ -74,7 +70,7 @@ const MyDocuments = () => {
     showToast(`Saved ${specName} Drive link!`, 'success');
   };
 
-  const attachedCount = DOCUMENT_SPECS.filter(d => getDocLink(app, d.key)).length;
+  const attachedCount = STUDENT_DOCUMENT_SPECS.filter(d => getDocLink(app, d.key)).length;
 
   return (
     <div>
@@ -87,7 +83,7 @@ const MyDocuments = () => {
         </div>
         <div className="page-actions">
           <span className="badge badge-info" style={{ fontSize: '13px', padding: '6px 14px' }}>
-            {attachedCount} of {DOCUMENT_SPECS.length} Documents Attached
+            {attachedCount} of {STUDENT_DOCUMENT_SPECS.length} Documents Attached
           </span>
         </div>
       </div>
@@ -103,7 +99,7 @@ const MyDocuments = () => {
 
       {/* Grid of All Document Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: '16px' }}>
-        {DOCUMENT_SPECS.map((spec, idx) => {
+        {STUDENT_DOCUMENT_SPECS.map((spec, idx) => {
           const currentLink = getDocLink(app, spec.key);
           const isAttached = Boolean(currentLink);
           const isEditing = editingKey === spec.key;

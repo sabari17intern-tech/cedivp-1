@@ -72,9 +72,9 @@ const GrantsDisbursement = () => {
                 <th>Applicant Name</th>
                 <th>Sanction Letter No</th>
                 <th>Approved Amount</th>
-                <th>Milestone Phase 1 (40%)</th>
-                <th>Milestone Phase 2 (40%)</th>
-                <th>Milestone Phase 3 (20%)</th>
+                <th>Phase 1 (40%)</th>
+                <th>Phase 2 (40%)</th>
+                <th>Phase 3 (20%)</th>
                 <th>Actions</th>
               </tr>
             </thead>

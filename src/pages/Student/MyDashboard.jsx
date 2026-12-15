@@ -1,8 +1,8 @@
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../../components/common/Icon';
-import { fmtMoney, stageLabel, stagePct, fmtDate, STAGES, stageIndex, fmtRelative, cleanCollegeName, isSameCollege, cleanAppId } from '../../services/utils';
-import { DOCUMENT_SPECS, getDocLink } from '../Admin/DocumentsView';
+import { fmtMoney, stageLabel, stagePct, fmtDate, STAGES, stageIndex, fmtRelative, cleanCollegeName, isSameCollege, cleanAppId, resolveStudentApplication } from '../../services/utils';
+import { STUDENT_DOCUMENT_SPECS, getDocLink } from '../Admin/DocumentsView';
 import { getRoundAttempts } from '../../services/dbStore';
 
 const STAGE_DETAILS = [
@@ -34,7 +34,7 @@ const STAGE_DETAILS = [
     key: 'data_collection',
     step: 4,
     title: 'Data & Document Verification',
-    desc: 'Submission and official verification of College Consent Letter, Detailed Budget Template, MSME Udyam Certificate, and Bank Account Proof.',
+    desc: 'Submission and official verification of CED Consent Letter, Detailed Budget Template, MSME Udyam Certificate, and Bank Account Proof.',
     actionPage: 'myDocuments',
     actionText: 'Attach Drive Links'
   },
@@ -65,24 +65,24 @@ const STAGE_DETAILS = [
   {
     key: 'grant_phase1',
     step: 8,
-    title: 'Phase 1: Prototype Foundation & Component Procurement (40%)',
-    desc: 'Architecture blueprint, Bill of Materials (BOM), sensor/component procurement receipts, and lab test baseline.',
+    title: 'Phase 1: Initial Grant Release (40%)',
+    desc: 'First tranche grant release (40% of sanctioned grant) for initial startup development and component procurement.',
     actionPage: 'myGrant',
     actionText: 'View Grant Status'
   },
   {
     key: 'grant_phase2',
     step: 9,
-    title: 'Phase 2: Functional MVP, Testing & User Validation (40%)',
-    desc: 'Working demo video, 15+ pilot user feedback forms, mentor validation sign-off, and mid-term progress report.',
+    title: 'Phase 2: Mid-term Grant Release (40%)',
+    desc: 'Second tranche grant release (40% of sanctioned grant) for functional prototype development and testing.',
     actionPage: 'myGrant',
     actionText: 'View Grant Status'
   },
   {
     key: 'grant_phase3',
     step: 10,
-    title: 'Phase 3: Commercial Pilot, IP Filing & Utilization Certificate (20%)',
-    desc: 'Commercial deployment roadmap, provisional IP/trademark receipt, and CA-certified Utilization Certificate (UC).',
+    title: 'Phase 3: Final Grant Release (20%)',
+    desc: 'Final tranche grant release (20% of sanctioned grant) upon completion and utilization submission.',
     actionPage: 'myGrant',
     actionText: 'View Grant Status'
   },
@@ -90,7 +90,7 @@ const STAGE_DETAILS = [
     key: 'completed',
     step: 11,
     title: 'Voucher 2: Project Completion & Commercial Incubation',
-    desc: 'Successful delivery of all milestones, final tranche release, and formal graduation into Anna University startup incubator.',
+    desc: 'Final grant release and formal graduation into Anna University startup incubator.',
     actionPage: 'myDashboard',
     actionText: 'View Incubation Certificate'
   }
@@ -100,11 +100,7 @@ const MyDashboard = () => {
   const { db, currentUser, navigate, markNotificationRead } = useAuth();
   const applications = db.applications || [];
 
-  const app = applications.find(a => 
-    (currentUser?.linkedApplicationId && a.applicationId === currentUser.linkedApplicationId) ||
-    (a.phone && currentUser?.username && a.phone.replace(/\D/g, '').slice(-10) === currentUser.username.replace(/\D/g, '').slice(-10)) ||
-    (currentUser?.name && a.applicantName === currentUser.name)
-  );
+  const app = resolveStudentApplication(applications, currentUser);
 
   if (!app) {
     return (
@@ -156,7 +152,7 @@ const MyDashboard = () => {
   if (!app.proposedSolution) missingFields.push({ label: 'Proposed Solution', tab: 'idea' });
 
   // Missing documents
-  const missingDocs = DOCUMENT_SPECS.filter(d => !getDocLink(app, d.key));
+  const missingDocs = STUDENT_DOCUMENT_SPECS.filter(d => !getDocLink(app, d.key));
 
   // College & same-college cohort metrics
   const applicantCollege = app.college ? app.college.trim() : '';
@@ -767,73 +763,6 @@ const MyDashboard = () => {
                     </button>
                   )}
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* ── Document Drive Links Quick Panel ── */}
-      <div className="card" style={{ padding: '22px', marginBottom: '24px', background: '#fff' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-          <div>
-            <h3 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>
-              Required Document Drive Links
-            </h3>
-            <div style={{ fontSize: '12px', color: 'var(--slate-400)', marginTop: '2px' }}>
-              Ensure your Google Drive links are attached with view permissions
-            </div>
-          </div>
-          <button className="btn btn-secondary btn-sm" onClick={() => navigate('myDocuments')}>
-            Manage All Links →
-          </button>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '12px' }}>
-          {DOCUMENT_SPECS.map(spec => {
-            const link = getDocLink(app, spec.key);
-            const isAttached = Boolean(link);
-
-            return (
-              <div
-                key={spec.key}
-                style={{
-                  padding: '12px 14px',
-                  borderRadius: '8px',
-                  border: isAttached ? '1px solid var(--slate-200)' : '1px dashed var(--slate-300)',
-                  background: isAttached ? 'var(--slate-50)' : '#fff',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center'
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--slate-800)' }}>
-                    {spec.shortName}
-                  </div>
-                  <div style={{ fontSize: '11px', color: isAttached ? 'var(--success)' : 'var(--slate-400)', fontWeight: 600 }}>
-                    {isAttached ? '✓ Link Attached' : 'Missing Drive Link'}
-                  </div>
-                </div>
-
-                {isAttached ? (
-                  <a
-                    href={link}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="btn btn-secondary btn-xs"
-                    style={{ textDecoration: 'none' }}
-                  >
-                    Open ↗
-                  </a>
-                ) : (
-                  <button
-                    className="btn btn-primary btn-xs"
-                    onClick={() => navigate('myDocuments')}
-                  >
-                    + Attach
-                  </button>
-                )}
               </div>
             );
           })}

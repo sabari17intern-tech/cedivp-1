@@ -54,6 +54,12 @@ export const DOCUMENT_SPECS = [
   }
 ];
 
+export const STUDENT_DOCUMENT_SPECS = DOCUMENT_SPECS.map(spec =>
+  spec.key === 'consentLetterLink'
+    ? { ...spec, name: 'CED Consent Letter', shortName: 'CED Consent' }
+    : spec
+);
+
 export const getDocLink = (app, specKey) => {
   if (!app) return '';
   if (app[specKey]) return app[specKey];

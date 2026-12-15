@@ -1,14 +1,10 @@
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { fmtMoney, fmtDate } from '../../services/utils';
+import { fmtMoney, fmtDate, resolveStudentApplication } from '../../services/utils';
 
 const MyGrant = () => {
   const { db, currentUser } = useAuth();
-  const app = (db.applications || []).find(a => 
-    (currentUser?.linkedApplicationId && a.applicationId === currentUser.linkedApplicationId) ||
-    (a.phone && currentUser?.username && a.phone.replace(/\D/g, '').slice(-10) === currentUser.username.replace(/\D/g, '').slice(-10)) ||
-    (currentUser?.name && a.applicantName === currentUser.name)
-  );
+  const app = resolveStudentApplication(db.applications, currentUser);
 
   if (!app || !app.grant || !app.grant.approvedAmount) {
     return (
@@ -41,7 +37,7 @@ const MyGrant = () => {
 
       <div className="grant-phases-grid">
         <div className="card" style={{ padding: '18px' }}>
-          <div style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: 700 }}>Milestone Phase 1 Release (40%)</div>
+          <div style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: 700 }}>Phase 1 Release (40%)</div>
           <div style={{ fontSize: '18px', fontWeight: 800, marginTop: '4px', color: 'var(--navy-900)' }}>{fmtMoney(app.grant.phase1?.amount || 0)}</div>
           <div style={{ marginTop: '8px' }}>
             <span className={`badge ${app.grant.phase1?.status === 'released' ? 'badge-success' : 'badge-warning'}`}>
@@ -51,7 +47,7 @@ const MyGrant = () => {
         </div>
 
         <div className="card" style={{ padding: '18px' }}>
-          <div style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: 700 }}>Milestone Phase 2 Release (40%)</div>
+          <div style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: 700 }}>Phase 2 Release (40%)</div>
           <div style={{ fontSize: '18px', fontWeight: 800, marginTop: '4px', color: 'var(--navy-900)' }}>{fmtMoney(app.grant.phase2?.amount || 0)}</div>
           <div style={{ marginTop: '8px' }}>
             <span className={`badge ${app.grant.phase2?.status === 'released' ? 'badge-success' : 'badge-warning'}`}>
@@ -61,7 +57,7 @@ const MyGrant = () => {
         </div>
 
         <div className="card" style={{ padding: '18px' }}>
-          <div style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: 700 }}>Milestone Phase 3 Release (20%)</div>
+          <div style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: 700 }}>Phase 3 Release (20%)</div>
           <div style={{ fontSize: '18px', fontWeight: 800, marginTop: '4px', color: 'var(--navy-900)' }}>{fmtMoney(app.grant.phase3?.amount || 0)}</div>
           <div style={{ marginTop: '8px' }}>
             <span className={`badge ${app.grant.phase3?.status === 'released' ? 'badge-success' : 'badge-warning'}`}>

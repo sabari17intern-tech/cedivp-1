@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../../components/common/Icon';
-import { SECTORS, todayISO } from '../../services/utils';
-import { DOCUMENT_SPECS, getDocLink } from '../Admin/DocumentsView';
+import { SECTORS, todayISO, resolveStudentApplication } from '../../services/utils';
+import { STUDENT_DOCUMENT_SPECS, getDocLink } from '../Admin/DocumentsView';
 
 const isPlaceholderName = (val) => {
   if (!val) return true;
@@ -15,15 +15,10 @@ const getCleanName = (val) => {
 };
 
 const MyDetails = () => {
-  const { db, updateDb, currentUser, setCurrentUser, showToast } = useAuth();
+  const { db, updateDb, currentUser, setCurrentUser, ensureStudentApplication, showToast } = useAuth();
   const applications = db.applications || [];
 
-  const app = applications.find(a => 
-    (currentUser?.linkedApplicationId && a.applicationId === currentUser.linkedApplicationId) ||
-    (a.phone && currentUser?.username && a.phone.replace(/\D/g, '').slice(-10) === currentUser.username.replace(/\D/g, '').slice(-10)) ||
-    (currentUser?.email && a.email && a.email.toLowerCase() === currentUser.email.toLowerCase()) ||
-    (currentUser?.name && a.applicantName === currentUser.name)
-  );
+  const app = resolveStudentApplication(applications, currentUser);
 
   const [activeTab, setActiveTab] = useState('personal');
 
@@ -120,6 +115,20 @@ const MyDetails = () => {
     return (
       <div className="card" style={{ padding: '40px', textAlign: 'center' }}>
         <h3>No active application found</h3>
+        <p style={{ color: 'var(--slate-500)', marginTop: '8px', marginBottom: '16px' }}>
+          Click below to initialize your own student grant application profile.
+        </p>
+        <button
+          className="btn btn-primary"
+          onClick={() => {
+            const created = ensureStudentApplication?.();
+            if (created) {
+              showToast(`Application ${created.applicationId} created!`, 'success');
+            }
+          }}
+        >
+          Create My Application Profile
+        </button>
       </div>
     );
   }
@@ -189,10 +198,12 @@ const MyDetails = () => {
     let updatedUsers = [...(db.users || [])];
     if (updatedFields.phone || updatedFields.applicantName || updatedFields.email) {
       const cleanPhone = (updatedFields.phone || app.phone || '').replace(/\D/g, '').slice(-10);
-      const uIdx = updatedUsers.findIndex(u => 
-        (app.applicationId && u.linkedApplicationId === app.applicationId) || 
-        (cleanPhone && (u.username || '').replace(/\D/g, '').slice(-10) === cleanPhone)
-      );
+      let uIdx = cleanPhone
+        ? updatedUsers.findIndex(u => (u.username || '').replace(/\D/g, '').slice(-10) === cleanPhone || (u.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone)
+        : -1;
+      if (uIdx === -1 && app.applicationId) {
+        uIdx = updatedUsers.findIndex(u => u.linkedApplicationId === app.applicationId && (!cleanPhone || !(u.phone || '').replace(/\D/g, '').slice(-10)));
+      }
       if (uIdx >= 0) {
         updatedUsers[uIdx] = {
           ...updatedUsers[uIdx],
@@ -200,7 +211,7 @@ const MyDetails = () => {
           username: cleanPhone || updatedUsers[uIdx].username,
           phone: cleanPhone || updatedUsers[uIdx].phone,
           email: updatedFields.email || updatedUsers[uIdx].email || '',
-          password: cleanPhone ? cleanPhone.slice(-3) + '@ced' : updatedUsers[uIdx].password
+          password: updatedUsers[uIdx].password || (cleanPhone ? cleanPhone.slice(-3) + '@ced' : '')
         };
       } else if (cleanPhone) {
         updatedUsers.push({
@@ -683,7 +694,7 @@ const MyDetails = () => {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', marginBottom: '20px' }}>
-            {DOCUMENT_SPECS.map(spec => (
+            {STUDENT_DOCUMENT_SPECS.map(spec => (
               <div key={spec.key} className="form-field">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
                   <label style={{ margin: 0, fontWeight: 700 }}>{spec.name}</label>
