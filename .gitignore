@@ -33,3 +33,7 @@ Thumbs.db
 .env.production.local
 
 ced.pdf
+.env
+.env.local
+.env.*.local
+node_modules/
