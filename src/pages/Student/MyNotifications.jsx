@@ -1,160 +1,139 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../../components/common/Icon';
-import { fmtRelative, stageIndex, fmtDate, resolveStudentApplication } from '../../services/utils';
+import { fmtRelative, fmtDate, resolveStudentApplication, notificationVisibleToStudent } from '../../services/utils';
+
+const TYPES = {
+  urgent: { label: 'Urgent', color: 'var(--danger)', bg: 'rgba(239, 68, 68, 0.1)' },
+  warning: { label: 'Action needed', color: 'var(--warning)', bg: 'rgba(245, 158, 11, 0.12)' },
+  success: { label: 'Update', color: 'var(--success)', bg: 'rgba(16, 185, 129, 0.1)' },
+  info: { label: 'Announcement', color: 'var(--cyan-700)', bg: 'var(--cyan-50)' }
+};
+const typeOf = (n) => TYPES[n.type] || TYPES.info;
+const hasAction = (n) => Boolean((n.link && n.link.page) || (typeof n.link === 'string' && /^https:\/\//i.test(n.link)));
+const needsAction = (n) => n.type === 'urgent' || n.type === 'warning' || hasAction(n);
 
 const MyNotifications = () => {
   const { db, currentUser, navigate, markNotificationRead } = useAuth();
+  const [tab, setTab] = useState('all'); // all | unread | action
+  const [openId, setOpenId] = useState(null);
 
-  const userApp = resolveStudentApplication(db.applications, currentUser);
+  const userApp = resolveStudentApplication(db.applications, currentUser, db.members);
+  const notifications = (db.notifications || [])
+    .filter(n => notificationVisibleToStudent(n, userApp, currentUser))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 
-  const notifications = (db.notifications || []).filter(n => {
-    if (!userApp) return true;
-    if (!n.targetType || n.targetType === 'all') return true;
-    if (n.targetType === 'batch' && (userApp.batch === n.targetValue || String(userApp.createdDate).slice(0, 4) === n.targetValue)) return true;
-    if (n.targetType === 'stage') {
-      if (n.targetValue === 'completed_ced_evaluation') {
-        return userApp.rounds?.r1?.status === 'selected' || stageIndex(userApp.stage) > stageIndex('ced_evaluation');
-      }
-      return userApp.stage === n.targetValue;
-    }
-    if (n.targetType === 'individual') {
-      return n.targetValue === userApp.applicationId || n.targetValue === userApp.phone || n.targetValue === currentUser?.username;
-    }
-    return true;
+  const isRead = (n) => Array.isArray(n.readBy) && n.readBy.includes(currentUser?.username);
+  const counts = {
+    all: notifications.length,
+    unread: notifications.filter(n => !isRead(n)).length,
+    action: notifications.filter(needsAction).length
+  };
+  const shown = notifications.filter(n => tab === 'all' ? true : tab === 'unread' ? !isRead(n) : needsAction(n));
+
+  const toggle = (n, key) => {
+    setOpenId(openId === key ? null : key);
+    if (!isRead(n)) markNotificationRead(n.notifId);
+  };
+
+  const tabStyle = (active) => ({
+    padding: '8px 14px', border: 'none', background: 'none', cursor: 'pointer', fontSize: '13.5px',
+    fontWeight: active ? 800 : 600, color: active ? 'var(--cyan-700)' : 'var(--slate-600)',
+    borderBottom: active ? '3px solid var(--cyan-700)' : '3px solid transparent', marginBottom: '-1px'
   });
-
-  const handleMarkAllRead = () => {
-    notifications.forEach(n => markNotificationRead(n.notifId));
-  };
-
-  const getPriorityStyle = (type) => {
-    switch (type) {
-      case 'urgent': return { bg: 'rgba(239, 68, 68, 0.1)', color: 'var(--danger)', border: '1px solid var(--danger-border)', badge: 'badge-danger', label: 'URGENT' };
-      case 'warning': return { bg: 'rgba(245, 158, 11, 0.1)', color: 'var(--warning)', border: '1px solid rgba(245, 158, 11, 0.3)', badge: 'badge-warning', label: 'ACTION REQUIRED' };
-      case 'success': return { bg: 'rgba(16, 185, 129, 0.1)', color: 'var(--success)', border: '1px solid rgba(16, 185, 129, 0.3)', badge: 'badge-success', label: 'UPDATE / APPROVED' };
-      default: return { bg: 'var(--cyan-50)', color: 'var(--cyan-700)', border: '1px solid var(--cyan-200)', badge: 'badge-info', label: 'ANNOUNCEMENT' };
-    }
-  };
+  const countPill = (n, active) => (
+    <span style={{ marginLeft: '6px', fontSize: '11px', padding: '1px 7px', borderRadius: '999px',
+      background: active ? 'var(--cyan-700)' : 'var(--slate-200)', color: active ? '#fff' : 'var(--slate-700)' }}>{n}</span>
+  );
 
   return (
     <div>
       <div className="page-head">
         <div>
-          <h1>My Notifications &amp; Announcements</h1>
-          <div className="desc">Official alerts, evaluation decisions &amp; action notices from CED Anna University</div>
+          <h1>Notifications</h1>
+          <div className="desc">Messages from the CED Programme Office</div>
         </div>
-        {notifications.length > 0 && (
+        {counts.unread > 0 && (
           <div className="page-actions">
-            <button className="btn btn-secondary btn-sm" onClick={handleMarkAllRead}>
-              <Icon name="check" size={13} /> Mark All as Read
+            <button className="btn btn-secondary btn-sm" onClick={() => notifications.filter(n => !isRead(n)).forEach(n => markNotificationRead(n.notifId))}>
+              <Icon name="check" size={13} /> Mark all as read
             </button>
           </div>
         )}
       </div>
 
-      {notifications.length === 0 ? (
-        <div className="card" style={{ padding: '60px 20px', textAlign: 'center', background: '#fff' }}>
-          <div style={{ fontSize: '36px', marginBottom: '10px' }}>🔔</div>
-          <h3 style={{ fontSize: '16px', color: 'var(--navy-900)', margin: '0 0 6px 0' }}>No Notifications Yet</h3>
-          <p style={{ color: 'var(--slate-500)', fontSize: '13.5px', margin: 0 }}>
-            You're all caught up! New alerts from the CED administration will appear here.
-          </p>
+      <div className="card" style={{ background: '#fff', overflow: 'hidden' }}>
+        <div role="tablist" style={{ display: 'flex', gap: '4px', borderBottom: '1px solid var(--slate-200)', padding: '0 12px', flexWrap: 'wrap' }}>
+          {[['all', 'All'], ['unread', 'Unread'], ['action', 'Action needed']].map(([k, label]) => (
+            <button key={k} role="tab" aria-selected={tab === k} style={tabStyle(tab === k)} onClick={() => setTab(k)}>
+              {label}{countPill(counts[k], tab === k)}
+            </button>
+          ))}
         </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          {notifications.map((n, idx) => {
-            const isRead = Array.isArray(n.readBy) && n.readBy.includes(currentUser?.username);
-            const pStyle = getPriorityStyle(n.type);
 
-            return (
-              <div
-                key={`${n.notifId || 'notif'}-${idx}`}
-                className="card"
-                style={{
-                  padding: '20px',
-                  background: isRead ? '#fff' : '#fcfdff',
-                  borderLeft: `4px solid ${pStyle.color}`,
-                  borderTop: isRead ? '1px solid var(--slate-200)' : '1px solid var(--cyan-200)',
-                  borderRight: isRead ? '1px solid var(--slate-200)' : '1px solid var(--cyan-200)',
-                  borderBottom: isRead ? '1px solid var(--slate-200)' : '1px solid var(--cyan-200)',
-                  boxShadow: isRead ? 'var(--shadow-sm)' : '0 4px 14px rgba(6, 182, 212, 0.08)'
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px', marginBottom: '10px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span className={`badge ${pStyle.badge}`} style={{ fontSize: '10.5px' }}>
-                      {pStyle.label}
+        {shown.length === 0 ? (
+          <div style={{ padding: '48px 20px', textAlign: 'center' }}>
+            <div style={{ width: 44, height: 44, borderRadius: 22, margin: '0 auto 10px', background: 'var(--slate-100)', color: 'var(--slate-500)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="bell" size={20} />
+            </div>
+            <div style={{ fontWeight: 700, color: 'var(--navy-900)' }}>
+              {tab === 'unread' ? 'No unread messages' : tab === 'action' ? 'Nothing needs your action' : 'No notifications yet'}
+            </div>
+            <div style={{ fontSize: '13px', color: 'var(--slate-500)', marginTop: '4px' }}>You're all caught up.</div>
+          </div>
+        ) : (
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+            {shown.map((n, idx) => {
+              const key = `${n.notifId || 'n'}-${idx}`;
+              const t = typeOf(n);
+              const read = isRead(n);
+              const open = openId === key;
+              return (
+                <li key={key} style={{ borderTop: idx ? '1px solid var(--slate-100)' : 'none', background: open ? 'var(--slate-50)' : read ? '#fff' : '#f7fdff' }}>
+                  <button type="button" onClick={() => toggle(n, key)} aria-expanded={open}
+                    style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '12px', padding: '14px 18px', border: 'none', background: 'none', cursor: 'pointer', textAlign: 'left' }}>
+                    <span aria-hidden style={{ width: 8, height: 8, borderRadius: 8, flex: '0 0 8px', background: read ? 'transparent' : 'var(--cyan-600, #0891b2)' }} />
+                    <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', color: t.color, background: t.bg, whiteSpace: 'nowrap' }}>{t.label}</span>
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <span style={{ display: 'block', fontSize: '14px', fontWeight: read ? 600 : 800, color: 'var(--navy-900)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: open ? 'normal' : 'nowrap' }}>
+                        {n.title || String(n.text || '').slice(0, 80)}
+                      </span>
+                      {!open && n.title && (
+                        <span style={{ display: 'block', fontSize: '12.5px', color: 'var(--slate-500)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n.text}</span>
+                      )}
                     </span>
+                    <span style={{ fontSize: '12px', color: 'var(--slate-400)', whiteSpace: 'nowrap' }} title={fmtDate(n.createdAt)}>{fmtRelative(n.createdAt)}</span>
+                    <span style={{ color: 'var(--slate-400)', transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }}><Icon name="arrowRight" size={14} /></span>
+                  </button>
 
-                    {n.targetType && n.targetType !== 'all' && (
-                      <span style={{
-                        fontSize: '11px',
-                        background: 'var(--slate-100)',
-                        color: 'var(--slate-700)',
-                        padding: '2px 8px',
-                        borderRadius: '4px',
-                        fontWeight: 600
-                      }}>
-                        🎯 {n.targetType === 'stage' ? `Target: ${n.targetValue}` : n.targetType === 'batch' ? `Batch ${n.targetValue}` : 'Direct Message'}
-                      </span>
-                    )}
-
-                    {!isRead && (
-                      <span style={{ fontSize: '10.5px', color: 'var(--cyan-700)', fontWeight: 800 }}>
-                        ● NEW
-                      </span>
-                    )}
-                  </div>
-
-                  <span style={{ fontSize: '12px', color: 'var(--slate-400)' }}>
-                    {fmtDate(n.createdAt)} &middot; {fmtRelative(n.createdAt)}
-                  </span>
-                </div>
-
-                {n.title && (
-                  <h3 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: '0 0 8px 0' }}>
-                    {n.title}
-                  </h3>
-                )}
-
-                <div style={{ fontSize: '13.5px', color: 'var(--slate-800)', lineHeight: 1.6, marginBottom: '16px' }}>
-                  {n.text}
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '12px', borderTop: '1px solid var(--slate-100)', flexWrap: 'wrap', gap: '10px' }}>
-                  <span style={{ fontSize: '11.5px', color: 'var(--slate-400)' }}>
-                    From: <strong>{n.sender || 'CED Programme Office, Anna University'}</strong>
-                  </span>
-
-                  <div style={{ display: 'flex', gap: '10px' }}>
-                    {!isRead && (
-                      <button
-                        className="btn btn-secondary btn-xs"
-                        onClick={() => markNotificationRead(n.notifId)}
-                      >
-                        Mark as Read
-                      </button>
-                    )}
-
-                    {n.link && n.link.page && (
-                      <button
-                        className="btn btn-primary btn-xs"
-                        onClick={() => {
-                          markNotificationRead(n.notifId);
-                          navigate(n.link.page);
-                        }}
-                      >
-                        Go to Action Page <Icon name="arrowRight" size={12} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+                  {open && (
+                    <div style={{ padding: '0 18px 16px 38px' }}>
+                      <div style={{ fontSize: '13.5px', color: 'var(--slate-800)', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{n.text}</div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap', marginTop: '12px' }}>
+                        <span style={{ fontSize: '11.5px', color: 'var(--slate-500)' }}>
+                          From <b>{n.sender || 'CED Programme Office, Anna University'}</b> · {fmtDate(n.createdAt)}
+                        </span>
+                        <span style={{ display: 'flex', gap: '8px' }}>
+                          {n.link && n.link.page && (
+                            <button className="btn btn-primary btn-xs" onClick={() => navigate(n.link.page)}>
+                              Open <Icon name="arrowRight" size={12} />
+                            </button>
+                          )}
+                          {typeof n.link === 'string' && /^https:\/\//i.test(n.link) && (
+                            <a className="btn btn-primary btn-xs" href={n.link} target="_blank" rel="noopener noreferrer">
+                              Join meeting <Icon name="externalLink" size={12} />
+                            </a>
+                          )}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
     </div>
   );
 };

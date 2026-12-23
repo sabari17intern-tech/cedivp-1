@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../../components/common/Icon';
-import { cleanAppId, stageLabel, todayISO, resolveStudentApplication } from '../../services/utils';
+import { cleanAppId, stageLabel, todayISO, resolveStudentApplication, isTeamMemberLogin, studentDisplayName } from '../../services/utils';
+import { displayIdea } from '../../services/reportUtils';
 
 const MyProfile = () => {
   const { db, updateDb, currentUser, setCurrentUser, navigate, showToast } = useAuth();
   
-  const app = resolveStudentApplication(db.applications, currentUser);
+  const app = resolveStudentApplication(db.applications, currentUser, db.members);
 
-  const displayName = app?.applicantName || currentUser?.name || 'Student';
+  const teamLogin = isTeamMemberLogin(app, currentUser);
+  const displayName = studentDisplayName(app, currentUser);
   const [isEditingName, setIsEditingName] = useState(false);
   const [editNameVal, setEditNameVal] = useState(displayName);
   const [saving, setSaving] = useState(false);
@@ -32,7 +34,7 @@ const MyProfile = () => {
 
     // 1. Update application record if exists
     let updatedApps = [...(db.applications || [])];
-    if (app) {
+    if (app && !teamLogin) {
       updatedApps = updatedApps.map(a => {
         if (a.applicationId === app.applicationId) {
           savedApp = {
@@ -60,9 +62,9 @@ const MyProfile = () => {
 
     // 2. Update member record
     let updatedMembers = [...(db.members || [])];
-    const cleanPhone = (app?.phone || currentUser?.phone || currentUser?.username || '').replace(/\D/g, '').slice(-10);
+    const cleanPhone = ((teamLogin ? '' : app?.phone) || currentUser?.phone || currentUser?.username || '').replace(/\D/g, '').slice(-10);
     const mIdx = updatedMembers.findIndex(m => 
-      (app?.memberId && m.memberId === app.memberId) || 
+      (!teamLogin && app?.memberId && m.memberId === app.memberId) || 
       (cleanPhone && (m.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone)
     );
     if (mIdx >= 0) {
@@ -70,7 +72,7 @@ const MyProfile = () => {
         ...updatedMembers[mIdx],
         fullName: trimmed
       };
-    } else {
+    } else if (!teamLogin) {
       const newMemId = app?.memberId || ('MEM-' + String((db.members || []).length + 1).padStart(3, '0'));
       updatedMembers.push({
         memberId: newMemId,
@@ -116,7 +118,7 @@ const MyProfile = () => {
     // 5. Update DB and sync to Supabase live
     updateDb(
       { ...db, applications: updatedApps, members: updatedMembers, users: updatedUsers },
-      { syncApp: savedApp || app, immediate: true }
+      teamLogin ? { immediate: true, syncMembers: mIdx >= 0 ? [updatedMembers[mIdx]] : [], syncUsers: uIdx >= 0 ? [updatedUsers[uIdx]] : [] } : { syncApp: savedApp || app, immediate: true }
     );
 
     setIsEditingName(false);
@@ -129,7 +131,7 @@ const MyProfile = () => {
       <div className="page-head">
         <div>
           <h1>My Profile</h1>
-          <div className="desc">Logged in as <strong>{displayName}</strong></div>
+          <div className="desc">Logged in as <strong>{displayName}</strong>{teamLogin ? <> &middot; team member of <strong>{app?.applicantName}</strong>'s application</> : null}</div>
         </div>
         <div className="page-actions" style={{ display: 'flex', gap: '8px' }}>
           <button className="btn btn-secondary btn-sm" onClick={() => navigate('myApplication')}>
@@ -206,7 +208,7 @@ const MyProfile = () => {
               <div>
                 <div style={{ fontSize: '11px', color: 'var(--slate-400)', fontWeight: 700, textTransform: 'uppercase', marginBottom: '3px' }}>Member ID</div>
                 <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--slate-700)', fontFamily: 'var(--font-mono)' }}>
-                  {app?.memberId || '—'}
+                  {(teamLogin ? currentUser?.linkedMemberId : app?.memberId) || '—'}
                 </div>
               </div>
             </div>
@@ -215,13 +217,13 @@ const MyProfile = () => {
               <div>
                 <div style={{ fontSize: '11px', color: 'var(--slate-400)', fontWeight: 700, textTransform: 'uppercase', marginBottom: '3px' }}>Mobile / Login ID</div>
                 <div style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--slate-800)', fontFamily: 'var(--font-mono)' }}>
-                  {app?.phone || currentUser?.username || '—'}
+                  {(teamLogin ? currentUser?.username : app?.phone) || currentUser?.username || '—'}
                 </div>
               </div>
               <div>
                 <div style={{ fontSize: '11px', color: 'var(--slate-400)', fontWeight: 700, textTransform: 'uppercase', marginBottom: '3px' }}>Registered Email</div>
                 <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--cyan-700)', wordBreak: 'break-all' }}>
-                  {app?.email || currentUser?.email || '—'}
+                  {(teamLogin ? currentUser?.email : app?.email) || currentUser?.email || '—'}
                 </div>
               </div>
             </div>
@@ -248,7 +250,7 @@ const MyProfile = () => {
             <div>
               <div style={{ fontSize: '11px', color: 'var(--slate-400)', fontWeight: 700, textTransform: 'uppercase', marginBottom: '3px' }}>Startup / Idea Name</div>
               <div style={{ fontSize: '14.5px', fontWeight: 700, color: 'var(--navy-900)' }}>
-                {app?.ideaName || 'Student Grant Proposal'}
+                {displayIdea(app) || app?.applicantName}
               </div>
             </div>
 

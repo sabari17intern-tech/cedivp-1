@@ -1082,7 +1082,7 @@ table.data-table {
 
 table.data-table th {
   text-align: left;
-  font-size: 10.8px;
+  font-size: 11.5px;
   text-transform: uppercase;
   letter-spacing: .06em;
   color: var(--slate-500);
@@ -1548,7 +1548,7 @@ html, body {
     grid-template-columns: 1fr;
   }
   .reports-stats-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }
   .form-grid {
@@ -1653,7 +1653,7 @@ div[id*="netlify"],
   font-weight: 600 !important;
   font-size: 13.5px !important;
   box-shadow: 0 4px 16px rgba(37, 211, 102, 0.45), 0 2px 8px rgba(0, 0, 0, 0.18) !important;
-  z-index: 2147483647 !important; /* Maximum 32-bit z-index: guarantees WhatsApp button stays above all badges */
+  z-index: 90 !important; /* above page content, below drawer (95) and pop-ups (100+) so it never covers Save buttons */
   cursor: pointer !important;
   transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease !important;
   user-select: none !important;
@@ -1678,3 +1678,92 @@ div[id*="netlify"],
     font-size: 12.5px !important;
   }
 }
+
+
+/* ══ Responsive polish: consistent alignment on every screen size ══ */
+
+/* Nothing may force the page wider than the screen */
+.card,
+.settings-grid-2col > *, .analytics-grid-2col > *, .eval-reviewers-grid > *,
+.reports-stats-grid > *, .reports-cards-grid > *, .grant-phases-grid > *, .stat-grid > *,
+.page-head > *, .form-field { min-width: 0; }
+img, video, iframe { max-width: 100%; height: auto; }
+input, select, textarea { max-width: 100%; }
+#mainContent h1, #mainContent h2, #mainContent h3, #mainContent h4, #mainContent p { overflow-wrap: break-word; }
+
+/* Reviewer Activity: list + detail side by side, stacked on small screens */
+.reviewer-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; align-items: start; }
+
+/* Hidden mobile menu must not cast a shadow onto the page */
+@media (max-width: 960px) {
+  #sidebar { box-shadow: none; }
+  #sidebar.open { box-shadow: 4px 0 24px rgba(0, 0, 0, 0.4); }
+  .reviewer-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Tablets */
+@media (max-width: 960px) and (min-width: 641px) {
+  #mainContent { padding: 20px 20px 60px; }
+}
+
+/* Phones: tighter cards, readable headings, comfortable tap targets */
+@media (max-width: 640px) {
+  .page-head { margin-bottom: 16px; align-items: flex-start; }
+  .page-head h1 { font-size: 20px; line-height: 1.25; }
+  .page-head .page-actions { width: 100%; }
+  .page-head .page-actions .btn { flex: 1 1 140px; justify-content: center; }
+  #mainContent .card[style*="padding: 20px"], #mainContent .card[style*="padding: 22px"],
+  #mainContent .card[style*="padding: 24px"], #mainContent .card[style*="padding: 28px"],
+  #mainContent .card[style*="padding: 32px"], #mainContent .card[style*="padding: 40px"] {
+    padding: 16px !important;
+  }
+  .btn { min-height: 38px; }
+  .btn.btn-xs { min-height: 32px; }
+  table.data-table th, table.data-table td { padding: 9px 10px; }
+  #topbar { padding: 0 10px; }
+}
+
+/* Very small phones (320–360px) */
+@media (max-width: 360px) {
+  #mainContent { padding: 12px 10px 60px; }
+  .page-head h1 { font-size: 18px; }
+}
+
+/* Large monitors: use the extra width but keep lines readable */
+@media (min-width: 1680px) {
+  #mainContent { max-width: 1600px; }
+}
+
+/* ── Pitch deck (Drive) panel ── */
+.ppt-panel .muted { color: var(--slate-500); font-size: 12.5px; }
+.ppt-drop { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  padding: 16px; border: 1.5px dashed var(--slate-300); border-radius: 10px; background: var(--slate-50); margin-bottom: 12px; }
+.ppt-list { display: flex; flex-direction: column; gap: 6px; }
+.ppt-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--slate-200); border-radius: 8px;
+  background: #fff; color: var(--navy-900); text-decoration: none; min-width: 0; }
+.ppt-row:hover { border-color: var(--cyan-500); }
+.ppt-row.legacy { margin-top: 8px; background: var(--slate-50); }
+.ppt-name { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.ppt-meta { white-space: nowrap; }
+@media (max-width: 640px) { .ppt-meta { display: none; } .ppt-drop .btn { width: 100%; justify-content: center; } }
+.link-btn { background: none; border: none; padding: 0; color: var(--navy-900); font-weight: 700; cursor: pointer; text-align: left; font-size: inherit; }
+.link-btn:hover { color: var(--cyan-700); text-decoration: underline; }
+.muted-sm { color: var(--slate-500); font-size: 11.5px; }
+.deck-link { display: inline-flex; align-items: center; gap: 6px; color: var(--cyan-700); font-weight: 600; text-decoration: none; word-break: break-all; }
+
+/* ── Responsive tables: keep columns readable and scroll sideways on small screens ── */
+table.data-table th, table.rv-table th, table.data-table .cell-id { white-space: nowrap; }
+table.rv-table td:first-child { white-space: nowrap; }
+@media (max-width: 768px) {
+  .tbl-scroll { -webkit-overflow-scrolling: touch; }
+  .tbl-scroll > table.data-table { min-width: 620px; }
+  table.rv-table { min-width: 680px; }
+  .analytics-grid-2col .tbl-scroll > table.data-table { min-width: 0; }
+}
+@media (max-width: 640px) {
+  .table-toolbar { flex-wrap: wrap; gap: 8px; }
+  .table-toolbar .topbar-search { max-width: none !important; flex: 1 1 100%; min-width: 0; }
+  .table-toolbar .tbl-filter { flex: 1 1 140px; min-width: 0; }
+}
+.month-downloads { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 18px; border-bottom: 1px solid var(--slate-100); background: var(--slate-50); }
+.month-downloads-label { font-size: 12px; font-weight: 700; color: var(--slate-600); display: inline-flex; align-items: center; gap: 5px; margin-right: 4px; }

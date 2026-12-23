@@ -2,6 +2,7 @@ import React from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../../components/common/Icon';
 import { fmtDate, stageLabel } from '../../services/utils';
+import { displayIdea } from '../../services/reportUtils';
 
 const GrantReviewView = () => {
   const { db, openDrawer } = useAuth();
@@ -38,7 +39,7 @@ const GrantReviewView = () => {
                 <tr key={app.applicationId}>
                   <td className="cell-id">{app.applicationId}</td>
                   <td className="cell-strong">{app.applicantName}</td>
-                  <td>{app.ideaName || '—'}</td>
+                  <td>{displayIdea(app) || '—'}</td>
                   <td>
                     <span className="badge badge-info">{app.edi ? app.edi.status.replace(/_/g, ' ').toUpperCase() : 'UNDER REVIEW'}</span>
                   </td>

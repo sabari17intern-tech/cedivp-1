@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../common/Icon';
-import { SECTORS, DEFAULT_BATCHES, STAGES, todayISO, stageLabel, pad } from '../../services/utils';
+import { SECTORS, DEFAULT_BATCHES, STAGES, todayISO, stageLabel, pad, nextApplicationId, nextMemberId } from '../../services/utils';
 
 const AddApplicationModal = () => {
   const { db, updateDb, closeModal, showToast } = useAuth();
@@ -13,7 +13,7 @@ const AddApplicationModal = () => {
   const [sector, setSector] = useState(SECTORS[0]);
   const [batch, setBatch] = useState(db.meta ? db.meta.currentBatch || '2026-27' : '2026-27');
   const [stage, setStage] = useState('registration');
-  const [funding, setFunding] = useState(250000);
+  const funding = 0;
   const [desc, setDesc] = useState('');
 
   const handleSubmit = (e) => {
@@ -29,21 +29,8 @@ const AddApplicationModal = () => {
       return;
     }
 
-    const maxSeq = (db.applications || []).reduce((max, a) => {
-      const match = (a.applicationId || '').match(/-(\d+)$/);
-      const num = match ? parseInt(match[1], 10) : 0;
-      return (!isNaN(num) && num < 5000 && num > max) ? num : max;
-    }, (db.applications || []).length);
-    const appSeq = Math.max(maxSeq + 1, (db.applications || []).length + 1);
-    const appId = 'GRT-' + (batch || '2026-27').replace(/\//g, '-') + '-' + pad(appSeq, 3);
-
-    const maxMemSeq = (db.members || []).reduce((max, m) => {
-      const match = (m.memberId || '').match(/MEM-(\d+)$/);
-      const num = match ? parseInt(match[1], 10) : 0;
-      return (!isNaN(num) && num > max) ? num : max;
-    }, (db.members || []).length);
-    const memSeq = Math.max(maxMemSeq + 1, (db.members || []).length + 1);
-    const memId = 'MEM-' + pad(memSeq, 3);
+    const appId = nextApplicationId(db, batch || '2026-27', 3);
+    const memId = nextMemberId(db.members);
     const now = todayISO();
     const nowIso = new Date().toISOString();
 
@@ -73,11 +60,9 @@ const AddApplicationModal = () => {
       createdDate: now,
       createdAt: nowIso,
       lastUpdated: now,
-      bootcamp: { attended: stage !== 'registration', date: now, remarks: 'Created by Admin' },
       data: { consentLetter: false, fundingTemplate: false, msmeRegistered: false, msmeNumber: '', status: 'pending', submittedDate: '' },
       rounds: {},
       finalEval: { status: 'pending', decision: '', remarks: '', date: '' },
-      bank: { accountName: '', accountNumber: '', bankName: '', ifscCode: '', branch: '' },
       registration: { udyamNumber: '', gstNumber: '', panNumber: '', registrationType: '' },
       edi: { status: 'not_submitted', grantReviewAppId: '', decisionDate: '', remarks: '' },
       grant: {
@@ -200,16 +185,6 @@ const AddApplicationModal = () => {
             </select>
           </div>
 
-          <div className="form-field span-2">
-            <label>Funding Requested (₹)</label>
-            <input
-              type="number"
-              min="0"
-              max="300000"
-              value={funding}
-              onChange={(e) => setFunding(e.target.value)}
-            />
-          </div>
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '20px' }}>

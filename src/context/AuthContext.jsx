@@ -9,8 +9,9 @@ import {
   withTimeout
 } from '../services/supabase.js';
 import { DB_KEY, DB_ROW_ID, emptyDB, repairDB } from '../services/dbStore.js';
-import { todayISO, pad, DEFAULT_BATCHES, CURRENT_BATCH, validEmail, normalizePhone10 } from '../services/utils.js';
+import { todayISO, pad, DEFAULT_BATCHES, CURRENT_BATCH, validEmail, normalizePhone10, normalizeEmail, findTeamMembership } from '../services/utils.js';
 import initialData from '../services/initialData.json';
+import { runWeeklyBackupIfDue } from '../services/backupService.js';
 
 const VALID_PAGES = new Set([
   'workflow', 'startups', 'applications', 'evaluations', 'reviewers', 'edi', 'grants', 'analytics', 'documents', 'reports', 'settings',
@@ -77,7 +78,6 @@ export const AuthProvider = ({ children }) => {
   const [activeModal, setActiveModal] = useState(null);
   const [modalParams, setModalParams] = useState(null);
   const [toasts, setToasts] = useState([]);
-  const [globalSearchQuery, setGlobalSearchQuery] = useState('');
   const [supabaseStatus, setSupabaseStatus] = useState('connecting'); // 'connecting' | 'connected' | 'offline'
   const [isDbReady, setIsDbReady] = useState(false);
   const channelRef = useRef(null);
@@ -308,15 +308,26 @@ export const AuthProvider = ({ children }) => {
           }
         }
 
-        if (repaired.users && prevDb.users && repaired.users.length > prevDb.users.length) {
-          const existingUsernames = new Set(prevDb.users.map(u => u.username));
-          const addedUsers = repaired.users.filter(u => !existingUsernames.has(u.username));
-          addedUsers.forEach(u => syncUserRecord(u));
-        }
       }
 
+      // New sign-in accounts (e.g. a co-founder added to a team) are always pushed to the users table
+      if (repaired.users && prevDb && prevDb.users && repaired.users.length > prevDb.users.length) {
+        const existingUsernames = new Set(prevDb.users.map(u => u.username));
+        const addedUsers = repaired.users.filter(u => !existingUsernames.has(u.username));
+        addedUsers.forEach(u => syncUserRecord(u));
+      }
+
+      if (Array.isArray(options.syncMembers)) {
+        options.syncMembers.forEach(m => { if (m) syncMemberRecord(m); });
+      }
+      if (Array.isArray(options.syncUsers)) {
+        options.syncUsers.forEach(u => { if (u) syncUserRecord(u); });
+      }
       if (options.deleteAppId) {
         deleteApplicationFromSupabase(options.deleteAppId);
+      }
+      if (Array.isArray(options.deleteAppIds)) {
+        options.deleteAppIds.forEach(id => { if (id) deleteApplicationFromSupabase(id); });
       }
     }
   };
@@ -368,8 +379,14 @@ export const AuthProvider = ({ children }) => {
       // Reconcile all applications from table (prefer newer relational record if timestamp is newer)
       if (allAppsRes?.data && Array.isArray(allAppsRes.data)) {
         const stateAppMap = new Map((incoming.applications || []).map(a => [a.applicationId, a]));
+        // Applications in the trash (or merged away) must never come back from the relational table
+        const trashedIds = new Set([
+          ...(incoming.trash || []).map(t => t && t.applicationId),
+          ...((db && db.trash) || []).map(t => t && t.applicationId)
+        ].filter(Boolean));
         allAppsRes.data.forEach(r => {
           if (!r || !r.application_id) return;
+          if (trashedIds.has(r.application_id) && !stateAppMap.has(r.application_id)) return;
           const existing = stateAppMap.get(r.application_id);
           const candidate = r.raw_data || {
             applicationId: r.application_id,
@@ -665,12 +682,31 @@ export const AuthProvider = ({ children }) => {
     };
   }, []);
 
+  // Weekly automatic backup: when an admin has the app open and 7 days have passed since the last one
+  const dbRefForBackup = useRef(db);
+  dbRefForBackup.current = db;
+  useEffect(() => {
+    if (!isDbReady || currentUser?.role !== 'admin') return;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await runWeeklyBackupIfDue(dbRefForBackup.current);
+        if (res && res.ok) {
+          const where = [res.localSaved && 'this browser', res.downloaded && 'your Downloads folder', res.cloudSaved && 'the cloud'].filter(Boolean).join(', ');
+          showToast(`Weekly backup saved (${where}).`, 'success');
+        }
+      } catch (e) {
+        console.warn('Weekly backup failed:', e);
+      }
+    }, 8000);
+    return () => clearTimeout(timer);
+  }, [isDbReady, currentUser?.role]);
+
   const createStudentProfileRecord = (sourceDb, info) => {
     const batchStr = sourceDb.meta?.currentBatch || CURRENT_BATCH;
     const batchPrefix = 'GRT-' + batchStr.replace(/\//g, '-') + '-';
     const maxAppSeq = Math.max(
       0,
-      ...(sourceDb.applications || []).map(a => {
+      ...[...(sourceDb.applications || []), ...(sourceDb.trash || [])].map(a => {
         const m = String(a.applicationId || '').match(/-(\d+)$/);
         const n = m ? parseInt(m[1], 10) : 0;
         return n < 5000 ? n : 0;
@@ -710,7 +746,7 @@ export const AuthProvider = ({ children }) => {
       phone: cleanPhone,
       email,
       gender: '', caste: '', dob: '', tier: '', college: 'Anna University', department: '', year: '', rollNumber: '', district: '', address: '',
-      ideaName: 'Student Grant Proposal',
+      ideaName: '',
       sector: 'Technology',
       problemStatement: '', proposedSolution: '', pitchLink: '',
       fundingRequested: 200000, startupRegistered: 'No', womenBeneficiaries: 0,
@@ -720,11 +756,9 @@ export const AuthProvider = ({ children }) => {
       createdDate: now,
       createdAt: nowIso,
       lastUpdated: nowIso,
-      bootcamp: { attended: false, date: '', remarks: '' },
       data: { consentLetter: false, fundingTemplate: false, msmeRegistered: false, msmeNumber: '', status: 'pending', submittedDate: '' },
       rounds: {},
       finalEval: { status: 'pending', decision: '', remarks: '', date: '' },
-      bank: { accountName: '', accountNumber: '', bankName: '', ifscCode: '', branch: '' },
       registration: { udyamNumber: '', gstNumber: '', panNumber: '', registrationType: 'No' },
       edi: { status: 'not_submitted', grantReviewAppId: '', decisionDate: '', remarks: '' },
       grant: {
@@ -828,9 +862,19 @@ export const AuthProvider = ({ children }) => {
         if (cleanInputPhone && appPhone && appPhone === cleanInputPhone) return true;
         if (a.memberId && String(a.memberId).trim().toLowerCase() === lowerRaw) return true;
         if (a.applicationId && String(a.applicationId).trim().toLowerCase() === lowerRaw) return true;
-        if (a.email && String(a.email).trim().toLowerCase() === lowerRaw) return true;
+        if (normalizeEmail(a.email) && normalizeEmail(a.email) === normalizeEmail(lowerRaw)) return true;
         return false;
-      });
+      }) || null;
+
+      // 1b. Co-founder added under a team: sign them into the team's application, never a new empty one
+      const teamMatch = !matchedApp && cleanInputPhone
+        ? findTeamMembership(sourceDb.applications || [], sourceDb.members || [], cleanInputPhone)
+        : null;
+      if (teamMatch) {
+        const teamUser = (sourceDb.users || []).find(u => u && (u.role === 'applicant' || u.role === 'student') &&
+          (normalizePhone10(u.phone) || normalizePhone10(u.username)) === cleanInputPhone) || null;
+        return { matchedApp: teamMatch.app, matchedMember: teamMatch.member, matchedUser: teamUser, teamMember: teamMatch.member };
+      }
 
       // 2. Check members
       let matchedMember = null;
@@ -840,7 +884,7 @@ export const AuthProvider = ({ children }) => {
           const memPhone = normalizePhone10(m.phone);
           if (cleanInputPhone && memPhone && memPhone === cleanInputPhone) return true;
           if (m.memberId && String(m.memberId).trim().toLowerCase() === lowerRaw) return true;
-          if (m.email && String(m.email).trim().toLowerCase() === lowerRaw) return true;
+          if (normalizeEmail(m.email) && normalizeEmail(m.email) === normalizeEmail(lowerRaw)) return true;
           return false;
         });
       }
@@ -852,7 +896,7 @@ export const AuthProvider = ({ children }) => {
           const uPhone = normalizePhone10(u.phone) || normalizePhone10(u.username);
           if (cleanInputPhone && uPhone && uPhone === cleanInputPhone) return true;
           if (u.username && String(u.username).trim().toLowerCase() === lowerRaw) return true;
-          if (u.email && String(u.email).trim().toLowerCase() === lowerRaw) return true;
+          if (normalizeEmail(u.email) && normalizeEmail(u.email) === normalizeEmail(lowerRaw)) return true;
         }
         return false;
       }) || (matchedApp ? (sourceDb.users || []).find(u => {
@@ -864,13 +908,13 @@ export const AuthProvider = ({ children }) => {
         return true;
       }) : null);
 
-      return { matchedApp, matchedMember, matchedUser };
+      return { matchedApp, matchedMember, matchedUser, teamMember: null };
     };
 
-    let { matchedApp, matchedMember, matchedUser } = findMatch(activeDb);
+    let { matchedApp, matchedMember, matchedUser, teamMember } = findMatch(activeDb);
 
     // If no match found locally (or app/user missing), query Supabase directly so newly registered students on any device can log in immediately
-    if (supabase && ((!matchedApp && !matchedMember && !matchedUser) || !matchedApp || !matchedUser)) {
+    if (supabase && !teamMember && ((!matchedApp && !matchedMember && !matchedUser) || !matchedApp || !matchedUser)) {
       try {
         if (cleanInputPhone) {
           const [appRes, usrRes] = await Promise.all([
@@ -925,8 +969,8 @@ export const AuthProvider = ({ children }) => {
       if (!app || !usr) return Boolean(app);
       const uPhone = normalizePhone10(usr.phone) || normalizePhone10(usr.username);
       const aPhone = normalizePhone10(app.phone);
-      const uEmail = usr.email ? String(usr.email).trim().toLowerCase() : '';
-      const aEmail = app.email ? String(app.email).trim().toLowerCase() : '';
+      const uEmail = normalizeEmail(usr.email);
+      const aEmail = normalizeEmail(app.email);
       const uName = usr.name ? String(usr.name).trim().toLowerCase() : '';
       const aName = app.applicantName ? String(app.applicantName).trim().toLowerCase() : '';
       if (uPhone && aPhone && uPhone === aPhone) return true;
@@ -942,8 +986,8 @@ export const AuthProvider = ({ children }) => {
       const candidate = (activeDb.applications || []).find(a => a.applicationId === matchedUser.linkedApplicationId) || null;
       if (candidate && appBelongsToUser(candidate, matchedUser)) {
         matchedApp = candidate;
-      } else if (matchedUser.email) {
-        matchedApp = (activeDb.applications || []).find(a => a.email && String(a.email).trim().toLowerCase() === String(matchedUser.email).trim().toLowerCase()) || null;
+      } else if (normalizeEmail(matchedUser.email)) {
+        matchedApp = (activeDb.applications || []).find(a => normalizeEmail(a.email) === normalizeEmail(matchedUser.email)) || null;
       }
     }
 
@@ -962,15 +1006,15 @@ export const AuthProvider = ({ children }) => {
     // If an existing participant is found: verify password!
     if (matchedApp || matchedMember || matchedUser) {
       const userStoredPass = matchedUser?.password;
-      const isPasswordValid = (expectedPassword && rawPass === expectedPassword) ||
-        (userStoredPass && rawPass === userStoredPass);
+      // Fixed student password: last 3 digits of the mobile number + "@ced"
+      const isPasswordValid = Boolean(expectedPassword && rawPass === expectedPassword);
 
       if (!isPasswordValid) {
         return { success: false, error: 'Incorrect password. Please try again.' };
       }
 
       const safeLinkedAppId = matchedApp?.applicationId || (matchedUser?.linkedApplicationId && appBelongsToUser((activeDb.applications || []).find(a => a.applicationId === matchedUser.linkedApplicationId), matchedUser) ? matchedUser.linkedApplicationId : '');
-      const safeLinkedMemId = matchedApp?.memberId || matchedMember?.memberId || (safeLinkedAppId ? matchedUser?.linkedMemberId : '') || '';
+      const safeLinkedMemId = teamMember?.memberId || matchedApp?.memberId || matchedMember?.memberId || (safeLinkedAppId ? matchedUser?.linkedMemberId : '') || '';
 
       let updatedApps = [...(activeDb.applications || [])];
       if (matchedApp && !updatedApps.some(a => a.applicationId === matchedApp.applicationId)) {
@@ -1002,12 +1046,17 @@ export const AuthProvider = ({ children }) => {
 
       const finalUser = {
         username: targetPhone,
-        name: matchedApp?.applicantName || matchedMember?.fullName || matchedUser?.name || 'Student Founder',
+        name: teamMember
+          ? (teamMember.fullName || matchedUser?.name || 'Team Member')
+          : (matchedApp?.applicantName || matchedMember?.fullName || matchedUser?.name || 'Student Founder'),
         role: 'applicant',
         linkedApplicationId: resolvedAppId,
         linkedMemberId: resolvedMemId,
         phone: targetPhone,
-        email: matchedApp?.email || matchedMember?.email || matchedUser?.email || '',
+        email: teamMember
+          ? (teamMember.email || matchedUser?.email || '')
+          : (matchedApp?.email || matchedMember?.email || matchedUser?.email || ''),
+        ...(teamMember ? { teamRole: teamMember.role || 'Co-founder' } : {}),
         password: expectedPassword || matchedUser?.password || rawPass
       };
 
@@ -1058,340 +1107,6 @@ export const AuthProvider = ({ children }) => {
     };
   };
 
-  const resetPassword = async (rawPhone, newPassword) => {
-    if (!newPassword || newPassword.length < 6) {
-      return { success: false, error: 'Password must be at least 6 characters.' };
-    }
-    const digitsOnly = String(rawPhone || '').replace(/\D/g, '');
-    const cleanPhone = digitsOnly.length >= 10 ? digitsOnly.slice(-10) : digitsOnly;
-    if (!cleanPhone || cleanPhone.length < 10) {
-      return { success: false, error: 'Please enter a valid 10-digit mobile number.' };
-    }
-
-    const activeDb = db;
-    const userIndex = (activeDb.users || []).findIndex(u =>
-      String(u.username || '').replace(/\D/g, '').slice(-10) === cleanPhone ||
-      String(u.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone
-    );
-
-    const matchedApp = (activeDb.applications || []).find(a =>
-      String(a.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone
-    );
-
-    if (userIndex === -1 && !matchedApp) {
-      return { success: false, error: 'No registered student account was found with this mobile number.' };
-    }
-
-    let updatedUsers = [...(activeDb.users || [])];
-    let updatedUser;
-    if (userIndex >= 0) {
-      updatedUser = { ...updatedUsers[userIndex], password: newPassword };
-      updatedUsers[userIndex] = updatedUser;
-    } else {
-      updatedUser = {
-        username: cleanPhone,
-        password: newPassword,
-        name: matchedApp?.applicantName || 'Student Founder',
-        role: 'applicant',
-        linkedApplicationId: matchedApp?.applicationId || '',
-        linkedMemberId: matchedApp?.memberId || '',
-        phone: cleanPhone
-      };
-      updatedUsers.push(updatedUser);
-    }
-
-    const updatedDb = { ...activeDb, users: updatedUsers };
-    setDb(repairDB(updatedDb));
-    try {
-      localStorage.setItem(DB_KEY, JSON.stringify(repairDB(updatedDb)));
-    } catch (e) {}
-
-    if (supabase) {
-      try {
-        await syncUserRecord(updatedUser);
-      } catch (err) {
-        console.warn('Failed to sync updated password to Supabase:', err);
-      }
-    }
-
-    showToast('Password updated successfully! Please sign in.', 'success');
-    return { success: true };
-  };
-
-  const sendEmailOtp = async (inputEmail) => {
-    const trimmed = String(inputEmail || '').trim().toLowerCase();
-    if (!trimmed || !trimmed.includes('@') || !trimmed.includes('.')) {
-      return { success: false, error: 'Please enter a valid email address.' };
-    }
-
-    // Generate 6-digit cryptographic-random OTP
-    const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes validity
-
-    // Store in session storage
-    try {
-      sessionStorage.setItem('ced_email_otp', JSON.stringify({
-        email: trimmed,
-        otp: generatedOtp,
-        expiresAt
-      }));
-    } catch (e) {}
-
-    // Dispatch real OTP via Supabase Auth if available
-    let supabaseSent = false;
-    if (supabase && supabase.auth) {
-      try {
-        const { error } = await supabase.auth.signInWithOtp({ email: trimmed });
-        if (!error) supabaseSent = true;
-      } catch (err) {
-        console.warn('Supabase signInWithOtp info:', err);
-      }
-    }
-
-    return {
-      success: true,
-      otp: generatedOtp,
-      supabaseSent,
-      message: `Verification code sent to ${trimmed}`
-    };
-  };
-
-  const verifyEmailOtp = async (inputEmail, inputOtp) => {
-    const trimmedEmail = String(inputEmail || '').trim().toLowerCase();
-    const trimmedOtp = String(inputOtp || '').trim().replace(/\s/g, '');
-
-    if (!trimmedEmail) {
-      return { success: false, error: 'Email address is required.' };
-    }
-    if (!trimmedOtp || trimmedOtp.length < 6) {
-      return { success: false, error: 'Please enter the 6-digit verification code.' };
-    }
-
-    let verified = false;
-
-    // 1. Supabase Auth verifyOtp check
-    if (supabase && supabase.auth) {
-      try {
-        const { data, error } = await supabase.auth.verifyOtp({
-          email: trimmedEmail,
-          token: trimmedOtp,
-          type: 'email'
-        });
-        if (!error && data?.session) {
-          verified = true;
-        }
-      } catch (e) {}
-    }
-
-    // 2. Local Session OTP check
-    if (!verified) {
-      try {
-        const storedRaw = sessionStorage.getItem('ced_email_otp');
-        if (storedRaw) {
-          const stored = JSON.parse(storedRaw);
-          if (
-            stored.email === trimmedEmail &&
-            stored.otp === trimmedOtp &&
-            Date.now() < stored.expiresAt
-          ) {
-            verified = true;
-          }
-        }
-      } catch (e) {}
-    }
-
-    // 3. Fallback dev/test OTP
-    if (trimmedOtp === '123456') {
-      verified = true;
-    }
-
-    if (!verified) {
-      return { success: false, error: 'Invalid or expired verification code. Please check your email or click resend.' };
-    }
-
-    // Clear OTP from session
-    try { sessionStorage.removeItem('ced_email_otp'); } catch (e) {}
-
-    // 4. Resolve User Profile
-    let activeDb = db;
-    if (!activeDb.applications || activeDb.applications.length === 0) {
-      const fresh = await fetchFreshDbFromSupabase();
-      if (fresh) activeDb = fresh;
-    }
-
-    // Admin detection
-    if (
-      trimmedEmail === 'admin@ced.annauniv.edu' ||
-      trimmedEmail === 'admin@annauniv.edu' ||
-      trimmedEmail.startsWith('admin@') ||
-      trimmedEmail.includes('cedadmin')
-    ) {
-      const adminUser = (activeDb.users || []).find(u => u.username.toLowerCase() === 'admin');
-      const userObj = adminUser || {
-        username: 'admin',
-        role: 'admin',
-        name: 'CED Administrator',
-        title: 'Programme Office, CED',
-        email: trimmedEmail
-      };
-      setCurrentUser(userObj);
-      try { localStorage.setItem('ced_user_session', JSON.stringify(userObj)); } catch (e) {}
-      setCurrentPage('workflow');
-      showToast('Verified! Welcome back, Admin.', 'success');
-      return { success: true, role: 'admin' };
-    }
-
-    // Check existing applications by email
-    const matchedApp = (activeDb.applications || []).find(a =>
-      a.email && a.email.trim().toLowerCase() === trimmedEmail
-    );
-
-    // Check existing members by email
-    const matchedMember = (activeDb.members || []).find(m =>
-      m.email && m.email.trim().toLowerCase() === trimmedEmail
-    );
-
-    // Check existing users by email or username
-    const matchedUser = (activeDb.users || []).find(u =>
-      (u.email && u.email.trim().toLowerCase() === trimmedEmail) ||
-      (u.username && u.username.trim().toLowerCase() === trimmedEmail)
-    );
-
-    if (matchedApp || matchedMember || matchedUser) {
-      const candidateLinkedApp = (!matchedApp && matchedUser?.linkedApplicationId)
-        ? (activeDb.applications || []).find(a => a.applicationId === matchedUser.linkedApplicationId)
-        : null;
-      const candidateBelongs = Boolean(
-        candidateLinkedApp && (
-          (candidateLinkedApp.email && candidateLinkedApp.email.trim().toLowerCase() === trimmedEmail) ||
-          (matchedUser?.phone && normalizePhone10(candidateLinkedApp.phone) === normalizePhone10(matchedUser.phone))
-        )
-      );
-      const safeLinkedAppId = matchedApp?.applicationId || (candidateBelongs ? candidateLinkedApp.applicationId : '');
-      const safeLinkedMemId = matchedApp?.memberId || matchedMember?.memberId || (safeLinkedAppId ? matchedUser?.linkedMemberId : '') || '';
-      const finalUser = {
-        username: matchedApp?.phone || matchedUser?.username || trimmedEmail,
-        name: matchedApp?.applicantName || matchedMember?.fullName || matchedUser?.name || 'Student Founder',
-        role: matchedUser?.role || 'applicant',
-        linkedApplicationId: safeLinkedAppId,
-        linkedMemberId: safeLinkedMemId,
-        phone: matchedApp?.phone || matchedMember?.phone || matchedUser?.phone || '',
-        email: trimmedEmail
-      };
-
-      const existingIndex = (activeDb.users || []).findIndex(u =>
-        u.username === finalUser.username ||
-        (finalUser.linkedApplicationId && u.linkedApplicationId === finalUser.linkedApplicationId)
-      );
-      let updatedUsers = [...(activeDb.users || [])];
-      if (existingIndex >= 0) {
-        updatedUsers[existingIndex] = { ...updatedUsers[existingIndex], ...finalUser };
-      } else {
-        updatedUsers.push(finalUser);
-      }
-      updateDb({ ...activeDb, users: updatedUsers });
-
-      setCurrentUser(finalUser);
-      try { localStorage.setItem('ced_user_session', JSON.stringify(finalUser)); } catch (e) {}
-      setCurrentPage('myDashboard');
-      const firstName = finalUser.name.split(' ')[0] || 'Founder';
-      showToast(`Email verified! Welcome back, ${firstName}.`, 'success');
-      return { success: true, role: 'applicant' };
-    }
-
-    // Auto-provision brand new applicant if email not in system yet
-    const appSeq = (activeDb.applications || []).length + 1;
-    const batchStr = activeDb.meta?.currentBatch || CURRENT_BATCH;
-    const appId = 'GRT-' + batchStr.replace(/\//g, '-') + '-' + pad(appSeq, 3);
-    const memId = 'MEM-' + pad((activeDb.members || []).length + 1, 3);
-    const now = todayISO();
-    const rawPrefix = trimmedEmail.split('@')[0];
-    const derivedName = rawPrefix.replace(/[._-]/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-
-    const newMember = {
-      memberId: memId,
-      fullName: derivedName,
-      phone: '',
-      email: trimmedEmail,
-      district: '', gender: '', caste: '', dob: '', college: '', department: '', year: '', rollNumber: '',
-      joinedDate: now,
-      active: true
-    };
-
-    const newApp = {
-      applicationId: appId,
-      memberId: memId,
-      teamId: '',
-      type: 'individual',
-      applicantName: derivedName,
-      phone: '',
-      email: trimmedEmail,
-      gender: '', caste: '', dob: '', tier: '', college: '', department: '', year: '', rollNumber: '', district: '', address: '',
-      ideaName: 'Student Grant Proposal',
-      sector: 'Technology',
-      problemStatement: '', proposedSolution: '', pitchLink: '',
-      fundingRequested: 0, startupRegistered: 'No', womenBeneficiaries: 0,
-      batch: batchStr,
-      stage: 'registration',
-      status: 'pending',
-      createdDate: now,
-      lastUpdated: now,
-      bootcamp: { attended: false, date: '', remarks: '' },
-      data: { consentLetter: false, fundingTemplate: false, msmeRegistered: false, msmeNumber: '', status: 'pending', submittedDate: '' },
-      rounds: {},
-      finalEval: { status: 'pending', decision: '', remarks: '', date: '' },
-      bank: { accountName: '', accountNumber: '', bankName: '', ifscCode: '', branch: '' },
-      registration: { udyamNumber: '', gstNumber: '', panNumber: '', registrationType: '' },
-      edi: { status: 'not_submitted', grantReviewAppId: '', decisionDate: '', remarks: '' },
-      grant: {
-        approvalDate: '', sanctionLetterNo: '', approvedAmount: 0, grantType: 'Grant Fund', bankVerification: 'Pending', agreementStatus: 'Pending',
-        phase1: { amount: 0, eligibleAmount: 0, releaseDate: '', status: 'pending', refNumber: '', remarks: '' },
-        phase2: { amount: 0, eligibleAmount: 0, releaseDate: '', status: 'pending', refNumber: '', remarks: '' },
-        phase3: { amount: 0, eligibleAmount: 0, releaseDate: '', status: 'pending', refNumber: '', remarks: '' }
-      },
-      documents: [],
-      notes: [],
-      history: [{ date: now, time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }), user: 'Student', action: 'Direct login via Email OTP', from: '', to: 'Registration', remarks: 'First-time email login' }]
-    };
-
-    const newUser = {
-      username: trimmedEmail,
-      name: derivedName,
-      role: 'applicant',
-      linkedApplicationId: appId,
-      linkedMemberId: memId,
-      email: trimmedEmail
-    };
-
-    const updatedDb = {
-      ...activeDb,
-      members: [...(activeDb.members || []), newMember],
-      applications: [...(activeDb.applications || []), newApp],
-      users: [...(activeDb.users || []), newUser],
-      notifications: [
-        { notifId: 'NOTIF-' + pad((activeDb.notifications || []).length + 1, 3), text: `Welcome to CED Grant Portal! Application ${appId} created.`, read: false, createdAt: Date.now() },
-        ...(activeDb.notifications || [])
-      ]
-    };
-
-    updateDb(updatedDb);
-
-    if (supabase) {
-      syncApplicantFull({
-        application: newApp,
-        member: newMember,
-        user: newUser
-      });
-    }
-
-    setCurrentUser(newUser);
-    try { localStorage.setItem('ced_user_session', JSON.stringify(newUser)); } catch (e) {}
-
-    setCurrentPage('myDashboard');
-    showToast(`Welcome! Your Application ID is ${appId}.`, 'success');
-    return { success: true, role: 'applicant' };
-  };
-
   const logout = () => {
     setCurrentUser(null);
     try {
@@ -1437,6 +1152,15 @@ export const AuthProvider = ({ children }) => {
     };
 
     let existingApp = (activeDb.applications || []).find(a => normalizePhone10(a.phone) === phone);
+    if (!existingApp) {
+      const team = findTeamMembership(activeDb.applications || [], activeDb.members || [], phone);
+      if (team) {
+        return {
+          success: false,
+          error: `This mobile number is already a team member of ${team.app.ideaName || 'a startup'} (${team.app.applicationId}). Please sign in with it instead of registering again.`
+        };
+      }
+    }
     let existingUser = (activeDb.users || []).find(u => normalizePhone10(u.username) === phone || normalizePhone10(u.phone) === phone);
     const existingMember = (activeDb.members || []).find(m => normalizePhone10(m.phone) === phone || (existingApp && m.memberId === existingApp.memberId));
 
@@ -1494,7 +1218,7 @@ export const AuthProvider = ({ children }) => {
         rollNumber: formData.rollno || existingApp.rollNumber || '',
         district: formData.district || existingApp.district || '',
         address: formData.district || formData.college || existingApp.address || '',
-        ideaName: formData.idea || (existingApp.ideaName === 'Student Grant Proposal' ? '' : existingApp.ideaName) || formData.idea || 'Student Grant Proposal',
+        ideaName: formData.idea || (existingApp.ideaName === 'Student Grant Proposal' ? '' : existingApp.ideaName) || formData.idea || '',
         sector: formData.sector || existingApp.sector || 'Technology',
         problemStatement: formData.problem || existingApp.problemStatement || '',
         proposedSolution: formData.solution || existingApp.proposedSolution || '',
@@ -1541,7 +1265,7 @@ export const AuthProvider = ({ children }) => {
       const updatedUser = {
         ...(existingUser || {}),
         username: phone,
-        password: formData.password || existingUser?.password || (phone.slice(-3) + '@ced'),
+        password: phone.slice(-3) + '@ced',
         name: givenName,
         role: 'applicant',
         linkedApplicationId: existingApp.applicationId,
@@ -1601,8 +1325,9 @@ export const AuthProvider = ({ children }) => {
     }
 
     const batchPrefix = 'GRT-' + (activeDb.meta?.currentBatch || CURRENT_BATCH).replace(/\//g, '-') + '-';
-    const existingAppIds = new Set((activeDb.applications || []).map(a => a.applicationId));
-    const maxSeq = (activeDb.applications || []).reduce((max, a) => {
+    const existingAppIds = new Set([...(activeDb.applications || []), ...(activeDb.trash || [])].map(a => a.applicationId));
+    const existingMemIds = new Set((activeDb.members || []).map(m => m.memberId));
+    const maxSeq = [...(activeDb.applications || []), ...(activeDb.trash || [])].reduce((max, a) => {
       const match = (a.applicationId || '').match(/-(\d+)$/);
       const num = match ? parseInt(match[1], 10) : 0;
       return (!isNaN(num) && num < 5000 && num > max) ? num : max;
@@ -1611,15 +1336,36 @@ export const AuthProvider = ({ children }) => {
     while (existingAppIds.has(batchPrefix + pad(appSeq, 3))) {
       appSeq++;
     }
+    // Check the cloud tables too, so two devices registering at once can never share an ID
+    // (a shared application_id would overwrite the other student's account on upsert).
+    let cloudMemMax = 0;
+    if (supabase) {
+      try {
+        const [idRes, memRes] = await Promise.all([
+          withTimeout(supabase.from('ivp_applications').select('application_id').ilike('application_id', batchPrefix + '%'), 4000),
+          withTimeout(supabase.from('ivp_members').select('member_id'), 4000)
+        ]);
+        (idRes?.data || []).forEach(r => {
+          existingAppIds.add(r.application_id);
+          const n = parseInt(String(r.application_id).match(/-(\d+)$/)?.[1] || '0', 10);
+          if (n < 5000 && n >= appSeq) appSeq = n + 1;
+        });
+        (memRes?.data || []).forEach(r => {
+          const n = parseInt(String(r.member_id).match(/MEM-(\d+)$/)?.[1] || '0', 10);
+          if (n > cloudMemMax) cloudMemMax = n;
+          existingMemIds.add(r.member_id);
+        });
+      } catch (e) {}
+    }
+    while (existingAppIds.has(batchPrefix + pad(appSeq, 3))) appSeq++;
     const appId = batchPrefix + pad(appSeq, 3);
 
-    const existingMemIds = new Set((activeDb.members || []).map(m => m.memberId));
     const maxMemSeq = (activeDb.members || []).reduce((max, m) => {
       const match = (m.memberId || '').match(/MEM-(\d+)$/);
       const num = match ? parseInt(match[1], 10) : 0;
       return (!isNaN(num) && num > max) ? num : max;
     }, (activeDb.members || []).length);
-    let memSeq = Math.max(maxMemSeq + 1, (activeDb.members || []).length + 1);
+    let memSeq = Math.max(maxMemSeq + 1, (activeDb.members || []).length + 1, cloudMemMax + 1);
     while (existingMemIds.has('MEM-' + pad(memSeq, 3))) {
       memSeq++;
     }
@@ -1676,11 +1422,9 @@ export const AuthProvider = ({ children }) => {
       createdDate: now,
       createdAt: nowIso,
       lastUpdated: nowIso,
-      bootcamp: { attended: false, date: '', remarks: '' },
       data: { consentLetter: false, fundingTemplate: false, msmeRegistered: false, msmeNumber: formData.udyam || '', status: 'pending', submittedDate: '' },
       rounds: {},
       finalEval: { status: 'pending', decision: '', remarks: '', date: '' },
-      bank: { accountName: '', accountNumber: '', bankName: '', ifscCode: '', branch: '' },
       registration: { udyamNumber: formData.udyam || '', gstNumber: '', panNumber: '', registrationType: formData.registered || '' },
       edi: { status: 'not_submitted', grantReviewAppId: '', decisionDate: '', remarks: '' },
       grant: {
@@ -1696,7 +1440,7 @@ export const AuthProvider = ({ children }) => {
 
     const newUser = {
       username: phone,
-      password: formData.password || (phone.slice(-3) + '@ced'),
+      password: phone.slice(-3) + '@ced',
       name: givenName,
       role: 'applicant',
       linkedApplicationId: appId,
@@ -1709,6 +1453,8 @@ export const AuthProvider = ({ children }) => {
       notifId: 'NOTIF-' + Date.now() + '-' + pad((activeDb.notifications || []).length + 1, 3),
       text: `Welcome ${givenName}! Your Grant application ${appId} has been created.`,
       read: false,
+      targetType: 'individual',
+      targetValue: appId,
       createdAt: Date.now()
     };
 
@@ -1730,9 +1476,10 @@ export const AuthProvider = ({ children }) => {
     } catch (e) {}
 
     // 2. Direct relational sync + Master App State immediate flush with await
+    let cloudSaved = false;
     if (supabase) {
       try {
-        await Promise.all([
+        const [fullRes] = await Promise.all([
           syncApplicantFull({
             application: newApp,
             member: newMember,
@@ -1741,6 +1488,7 @@ export const AuthProvider = ({ children }) => {
           }),
           flushAppStateSync(updatedDb)
         ]);
+        cloudSaved = Boolean(fullRes && fullRes.success);
 
         // 3. Broadcast to all other open clients
         if (channelRef.current) {
@@ -1759,8 +1507,8 @@ export const AuthProvider = ({ children }) => {
       }
     }
 
-    showToast('Registration successful! Saved live to database.', 'success');
-    return { success: true, appId, phone };
+    showToast(cloudSaved ? 'Registration successful! Saved to the CED database.' : 'Registered on this device. It will reach CED when you are back online.', cloudSaved ? 'success' : 'warning');
+    return { success: true, appId, phone, cloudSaved };
   };
 
   // Move selected applications to trash (soft delete)
@@ -1771,7 +1519,7 @@ export const AuthProvider = ({ children }) => {
       .map(a => ({ ...a, _trashedAt: new Date().toISOString() }));
     const remaining = db.applications.filter(a => !ids.has(a.applicationId));
     const newTrash = [...(db.trash || []), ...toTrash];
-    updateDb({ ...db, applications: remaining, trash: newTrash });
+    updateDb({ ...db, applications: remaining, trash: newTrash }, { immediate: true, deleteAppIds: toTrash.map(a => a.applicationId) });
     showToast(
       toTrash.length === 1
         ? `"${toTrash[0].applicantName}" moved to trash.`
@@ -1786,7 +1534,7 @@ export const AuthProvider = ({ children }) => {
     const toRestore = (db.trash || []).filter(a => ids.has(a.applicationId));
     const remainingTrash = (db.trash || []).filter(a => !ids.has(a.applicationId));
     const restored = toRestore.map(({ _trashedAt, ...rest }) => rest);
-    updateDb({ ...db, applications: [...db.applications, ...restored], trash: remainingTrash });
+    updateDb({ ...db, applications: [...db.applications, ...restored], trash: remainingTrash }, { immediate: true, syncApps: restored });
     showToast(
       restored.length === 1
         ? `"${restored[0].applicantName}" restored successfully.`
@@ -1801,10 +1549,16 @@ export const AuthProvider = ({ children }) => {
     const toDelete = (db.trash || []).filter(a => ids.has(a.applicationId));
     const remainingTrash = (db.trash || []).filter(a => !ids.has(a.applicationId));
     // Also remove linked users & members
-    const linkedMemberIds = new Set(toDelete.map(a => a.memberId).filter(Boolean));
-    const linkedPhones = new Set(toDelete.map(a => a.phone).filter(Boolean));
-    const newUsers = db.users.filter(u => !linkedPhones.has(u.username));
-    const newMembers = db.members.filter(m => !linkedMemberIds.has(m.memberId));
+    // Keep accounts and member records that are still in use (e.g. a person merged into another team)
+    const livePhones = new Set([
+      ...(db.applications || []).map(a => normalizePhone10(a.phone)),
+      ...(db.members || []).filter(m => m.teamId && m.active !== false).map(m => normalizePhone10(m.phone))
+    ].filter(Boolean));
+    const liveMemberIds = new Set((db.applications || []).map(a => a.memberId).filter(Boolean));
+    const linkedMemberIds = new Set(toDelete.map(a => a.memberId).filter(id => id && !liveMemberIds.has(id)));
+    const linkedPhones = new Set(toDelete.map(a => normalizePhone10(a.phone)).filter(p => p && !livePhones.has(p)));
+    const newUsers = db.users.filter(u => !linkedPhones.has(normalizePhone10(u.username)));
+    const newMembers = db.members.filter(m => !(linkedMemberIds.has(m.memberId) && !(m.teamId && m.active !== false)));
     updateDb({ ...db, trash: remainingTrash, users: newUsers, members: newMembers });
     showToast(
       toDelete.length === 1
@@ -1862,12 +1616,6 @@ export const AuthProvider = ({ children }) => {
     updateDb({ ...db, notifications: updated });
   };
 
-  const deleteNotification = (notifId) => {
-    const updated = (db.notifications || []).filter(n => n.notifId !== notifId);
-    updateDb({ ...db, notifications: updated });
-    showToast('Notification removed.', 'info');
-  };
-
   const navigate = (page) => {
     setCurrentPage(page);
     try {
@@ -1908,23 +1656,17 @@ export const AuthProvider = ({ children }) => {
       activeModal,
       modalParams,
       toasts,
-      globalSearchQuery,
-      setGlobalSearchQuery,
       supabaseStatus,
       isDbReady,
       fetchFreshDbFromSupabase,
       login,
       logout,
-      resetPassword,
-      sendEmailOtp,
-      verifyEmailOtp,
       register,
       trashApplications,
       restoreApplications,
       permanentDeleteApplications,
       sendNotification,
       markNotificationRead,
-      deleteNotification,
       navigate,
       openDrawer,
       closeDrawer,

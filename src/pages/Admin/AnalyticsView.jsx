@@ -1,7 +1,8 @@
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../../components/common/Icon';
-import { fmtMoney, getAppYear } from '../../services/utils';
+import { getAppYear } from '../../services/utils';
+import { isFunded, isEvaluated } from '../../services/reportUtils';
 
 const AnalyticsView = () => {
   const { db } = useAuth();
@@ -9,8 +10,8 @@ const AnalyticsView = () => {
 
   const totalApps = applications.length;
   const selectedApps = applications.filter(a => a.status === 'selected').length;
-  const totalFundingRequested = applications.reduce((acc, a) => acc + (a.fundingRequested || 0), 0);
-  const totalSanctioned = applications.reduce((acc, a) => acc + (a.grant ? a.grant.approvedAmount || 0 : 0), 0);
+  const fundedCount = applications.filter(isFunded).length;
+  const evaluatedCount = applications.filter(isEvaluated).length;
 
   // Cohort / Year breakdown
   const cohortCounts = applications.reduce((acc, a) => {
@@ -43,7 +44,7 @@ const AnalyticsView = () => {
       <div className="page-head">
         <div>
           <h1>Analytics &amp; Incubation Reports</h1>
-          <div className="desc">CED Anna University Demographics &amp; Grant Distribution Analytics</div>
+          <div className="desc">CED Anna University Demographics &amp; Evaluation Analytics</div>
         </div>
       </div>
 
@@ -62,23 +63,23 @@ const AnalyticsView = () => {
             <Icon name="check" />
           </div>
           <div className="val">{selectedApps}</div>
-          <div className="lbl">Selected &amp; Sanctioned</div>
+          <div className="lbl">Selected</div>
         </div>
 
         <div className="stat-card">
           <div className="icn" style={{ background: 'var(--warning-bg)', color: 'var(--warning)' }}>
-            <Icon name="rupee" />
+            <Icon name="evaluations" />
           </div>
-          <div className="val">{fmtMoney(totalFundingRequested)}</div>
-          <div className="lbl">Total Funding Requested</div>
+          <div className="val">{evaluatedCount}</div>
+          <div className="lbl">Evaluated</div>
         </div>
 
         <div className="stat-card">
           <div className="icn" style={{ background: 'var(--violet-bg)', color: 'var(--violet)' }}>
             <Icon name="grants" />
           </div>
-          <div className="val">{fmtMoney(totalSanctioned)}</div>
-          <div className="lbl">Total Sanctioned Grant</div>
+          <div className="val">{fundedCount}</div>
+          <div className="lbl">Funded Startups</div>
         </div>
       </div>
 
@@ -91,7 +92,7 @@ const AnalyticsView = () => {
           {Object.keys(cohortCounts).sort((a, b) => b - a).map(yr => (
             <div key={yr} style={{
               flex: '1',
-              minWidth: '140px',
+              minWidth: 'min(140px, 100%)',
               background: yr === '2026' ? 'var(--cyan-50)' : yr === '2025' ? 'var(--warning-bg)' : 'var(--slate-100)',
               border: `1.5px solid ${yr === '2026' ? 'var(--cyan-200)' : yr === '2025' ? 'var(--warning-border)' : 'var(--slate-200)'}`,
               borderRadius: '12px',
@@ -126,7 +127,7 @@ const AnalyticsView = () => {
       <div className="analytics-grid-2col">
         <div className="card" style={{ padding: '20px' }}>
           <h3 style={{ fontSize: '16px', marginBottom: '14px' }}>Demographic Breakdown</h3>
-          <table className="data-table">
+          <div className="tbl-scroll"><table className="data-table">
             <thead>
               <tr><th>Gender</th><th>Count</th><th>Percentage</th></tr>
             </thead>
@@ -142,12 +143,12 @@ const AnalyticsView = () => {
                 <tr><td colSpan="3" className="table-empty">No data</td></tr>
               )}
             </tbody>
-          </table>
+          </table></div>
         </div>
 
         <div className="card" style={{ padding: '20px' }}>
           <h3 style={{ fontSize: '16px', marginBottom: '14px' }}>Sector Distribution</h3>
-          <table className="data-table">
+          <div className="tbl-scroll"><table className="data-table">
             <thead>
               <tr><th>Sector / Domain</th><th>Count</th><th>%</th></tr>
             </thead>
@@ -163,14 +164,14 @@ const AnalyticsView = () => {
                 <tr><td colSpan="3" className="table-empty">No data</td></tr>
               )}
             </tbody>
-          </table>
+          </table></div>
         </div>
       </div>
 
       {/* Stage Funnel */}
       <div className="card" style={{ padding: '20px' }}>
         <h3 style={{ fontSize: '16px', marginBottom: '14px' }}>Pipeline Stage Distribution</h3>
-        <table className="data-table">
+        <div className="tbl-scroll"><table className="data-table">
           <thead>
             <tr><th>Stage</th><th>Count</th><th>Share</th></tr>
           </thead>
@@ -197,7 +198,7 @@ const AnalyticsView = () => {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </div>
     </div>
   );

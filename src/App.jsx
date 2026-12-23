@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useAuth } from './context/AuthContext';
 import Sidebar from './components/layout/Sidebar';
 import Topbar from './components/layout/Topbar';
+import AdminTabs from './components/layout/AdminTabs';
 import Drawer from './components/layout/Drawer';
 import ModalOverlay from './components/modals/ModalOverlay';
 import ToastContainer from './components/layout/ToastContainer';
@@ -91,7 +92,7 @@ const App = () => {
       <div id="mainWrap">
         <Topbar onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
         <main id="mainContent">
-          {currentUser.role === 'admin' ? renderAdminPage() : renderStudentPage()}
+          {currentUser.role === 'admin' ? (<><AdminTabs />{renderAdminPage()}</>) : renderStudentPage()}
         </main>
       </div>
 

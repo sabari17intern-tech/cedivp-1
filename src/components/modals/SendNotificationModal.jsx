@@ -2,34 +2,28 @@ import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../common/Icon';
 import { STAGES } from '../../services/utils';
+import { displayIdea } from '../../services/reportUtils';
 
 const TEMPLATES = [
   {
-    label: 'Upload Drive Links',
-    title: 'Action Required: Upload Your Document Drive Links',
+    label: 'Upload Pitch Deck',
+    title: 'Action Required: Upload Your Pitch Deck',
     type: 'warning',
-    text: 'Please submit your Google Drive / OneDrive links for your Consent Letter, Budget Template, and MSME Certificate in your Documents tab to proceed to the next stage.',
+    text: 'Please upload your pitch deck (PPT, PPTX or PDF) from the Pitch Deck page to proceed to the next stage.',
     page: 'myDocuments'
   },
   {
     label: 'Round 1 Selected',
     title: 'Congratulations! You Have Cleared Round 1 CED Evaluation',
     type: 'success',
-    text: 'Your startup presentation has been evaluated and approved by Arun Kumar R. Please proceed with data and document submission.',
+    text: 'Your startup presentation has been evaluated and approved by Arun Kumar R. Please keep your pitch deck up to date for Round 2.',
     page: 'myDashboard'
   },
   {
-    label: 'Bank Details Reminder',
-    title: 'Reminder: Update Bank Account & MSME Udyam Number',
-    type: 'urgent',
-    text: 'For grant sanction and Direct Benefit Transfer (DBT) disbursement, please provide your verified bank account details and MSME Udyam registration number.',
-    page: 'myApplication'
-  },
-  {
-    label: 'Grant Sanction Approved',
-    title: 'CED Grant Sanction Letter Issued',
+    label: 'Funding Approved',
+    title: 'CED Funding Approval Issued',
     type: 'success',
-    text: 'Your CED Student Founder Grant funding has been sanctioned by Anna University. View your grant breakdown and disbursement status in Grant Money.',
+    text: 'Your startup has been approved for funding by CED Anna University. Check the release status of each phase in Funding Status.',
     page: 'myGrant'
   }
 ];
@@ -228,7 +222,7 @@ const SendNotificationModal = () => {
                     onClick={() => setTargetValue(a.applicationId)}
                   >
                     <div>
-                      <strong>{a.applicantName}</strong> &middot; <span style={{ color: 'var(--slate-500)' }}>{a.ideaName}</span>
+                      <strong>{a.applicantName}</strong> &middot; <span style={{ color: 'var(--slate-500)' }}>{displayIdea(a)}</span>
                     </div>
                     <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--cyan-700)' }}>
                       {a.applicationId}
@@ -251,7 +245,7 @@ const SendNotificationModal = () => {
             <input
               type="text"
               required
-              placeholder="e.g. Action Required: Upload Consent Letter Drive Link"
+              placeholder="e.g. Action Required: Upload Your Pitch Deck"
               value={title}
               onChange={e => setTitle(e.target.value)}
             />
@@ -273,7 +267,7 @@ const SendNotificationModal = () => {
               <option value="myDashboard">Home &amp; Status</option>
               <option value="myDocuments">Uploaded Documents</option>
               <option value="myApplication">My Application Details</option>
-              <option value="myGrant">Grant Money &amp; Disbursements</option>
+              <option value="myGrant">Funding Status</option>
               <option value="myTeam">My Team</option>
             </select>
           </div>

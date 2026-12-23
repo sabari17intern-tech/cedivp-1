@@ -3,6 +3,8 @@ import { useAuth } from '../../context/AuthContext';
 import Icon from '../../components/common/Icon';
 import { REVIEWERS, getRoundAttempts } from '../../services/dbStore';
 import { stageLabel, fmtDate, cleanAppId } from '../../services/utils';
+import PitchingMeetCard from './PitchingMeetCard';
+import { displayIdea } from '../../services/reportUtils';
 
 const EvaluationsView = () => {
   const { db, openModal, openDrawer } = useAuth();
@@ -103,6 +105,8 @@ const EvaluationsView = () => {
           </div>
         </div>
       </div>
+
+      <PitchingMeetCard />
 
       {/* ── KPI Stat Cards for Attempts ── */}
       <div className="stat-grid" style={{ marginBottom: '22px' }}>
@@ -273,7 +277,7 @@ const EvaluationsView = () => {
                         {/* Grant ID */}
                         <td className="cell-id">
                           <span style={{ fontWeight: 700, color: 'var(--cyan-700)' }}>{cleanAppId(app.applicationId)}</span>
-                          {app.batch && <div style={{ fontSize: '10px', color: 'var(--slate-400)' }}>{app.batch}</div>}
+                          {app.batch && <div style={{ fontSize: '11px', color: 'var(--slate-400)' }}>{app.batch}</div>}
                         </td>
 
                         {/* Applicant Name */}
@@ -284,7 +288,7 @@ const EvaluationsView = () => {
 
                         {/* Idea / Startup */}
                         <td>
-                          <div style={{ fontWeight: 600 }}>{app.ideaName || '—'}</div>
+                          <div style={{ fontWeight: 600 }}>{displayIdea(app) || '—'}</div>
                           <div style={{ fontSize: '11px', color: 'var(--cyan-700)' }}>{app.sector || 'General'}</div>
                         </td>
 
@@ -299,7 +303,7 @@ const EvaluationsView = () => {
                                 <span
                                   className="badge"
                                   style={{
-                                    fontSize: '10px',
+                                    fontSize: '11px',
                                     fontWeight: 700,
                                     background: r1Attempts.length > 1 ? '#eff6ff' : '#f1f5f9',
                                     color: r1Attempts.length > 1 ? '#1d4ed8' : '#475569',
@@ -312,7 +316,7 @@ const EvaluationsView = () => {
 
                               {/* Progress of attempts if multiple */}
                               {r1Attempts.length > 1 && (
-                                <div style={{ fontSize: '10.5px', color: 'var(--slate-500)', marginTop: '2px' }}>
+                                <div style={{ fontSize: '11px', color: 'var(--slate-500)', marginTop: '2px' }}>
                                   {r1Attempts.map(a => `Att #${a.attemptNumber}: ${a.scoreOutOf10}/10`).join(' → ')}
                                 </div>
                               )}
@@ -322,7 +326,7 @@ const EvaluationsView = () => {
                                   className="btn btn-secondary btn-xs"
                                   onClick={() => openModal('scoreSheet', { app, round: 1, mode: 'new_attempt' })}
                                   title="Record a new attempt evaluation for Round 1"
-                                  style={{ padding: '2px 7px', fontSize: '10.5px' }}
+                                  style={{ padding: '2px 7px', fontSize: '11px' }}
                                 >
                                   + Attempt #{r1Attempts.length + 1}
                                 </button>
@@ -330,7 +334,7 @@ const EvaluationsView = () => {
                                   className="btn btn-ghost btn-xs"
                                   onClick={() => openModal('scoreSheet', { app, round: 1, mode: 'edit_last' })}
                                   title="Edit last attempt evaluation"
-                                  style={{ padding: '2px 6px', fontSize: '10.5px', color: 'var(--slate-600)' }}
+                                  style={{ padding: '2px 6px', fontSize: '11px', color: 'var(--slate-600)' }}
                                 >
                                   <Icon name="edit" size={11} /> Edit
                                 </button>
@@ -362,7 +366,7 @@ const EvaluationsView = () => {
                                 <span
                                   className="badge"
                                   style={{
-                                    fontSize: '10px',
+                                    fontSize: '11px',
                                     fontWeight: 700,
                                     background: r2Attempts.length > 1 ? '#f5f3ff' : '#f1f5f9',
                                     color: r2Attempts.length > 1 ? '#6d28d9' : '#475569',
@@ -375,7 +379,7 @@ const EvaluationsView = () => {
 
                               {/* Progress of attempts if multiple */}
                               {r2Attempts.length > 1 && (
-                                <div style={{ fontSize: '10.5px', color: 'var(--slate-500)', marginTop: '2px' }}>
+                                <div style={{ fontSize: '11px', color: 'var(--slate-500)', marginTop: '2px' }}>
                                   {r2Attempts.map(a => `Att #${a.attemptNumber}: ${a.scoreOutOf10}/10`).join(' → ')}
                                 </div>
                               )}
@@ -385,7 +389,7 @@ const EvaluationsView = () => {
                                   className="btn btn-secondary btn-xs"
                                   onClick={() => openModal('scoreSheet', { app, round: 2, mode: 'new_attempt' })}
                                   title="Record a new attempt evaluation for Round 2"
-                                  style={{ padding: '2px 7px', fontSize: '10.5px' }}
+                                  style={{ padding: '2px 7px', fontSize: '11px' }}
                                 >
                                   + Attempt #{r2Attempts.length + 1}
                                 </button>
@@ -393,7 +397,7 @@ const EvaluationsView = () => {
                                   className="btn btn-ghost btn-xs"
                                   onClick={() => openModal('scoreSheet', { app, round: 2, mode: 'edit_last' })}
                                   title="Edit last attempt evaluation"
-                                  style={{ padding: '2px 6px', fontSize: '10.5px', color: 'var(--slate-600)' }}
+                                  style={{ padding: '2px 6px', fontSize: '11px', color: 'var(--slate-600)' }}
                                 >
                                   <Icon name="edit" size={11} /> Edit
                                 </button>
@@ -446,7 +450,7 @@ const EvaluationsView = () => {
                                     Comprehensive Attempt History &mdash; {app.applicantName} (#{cleanAppId(app.applicationId)})
                                   </h4>
                                   <div style={{ fontSize: '12px', color: 'var(--slate-500)', marginTop: '2px' }}>
-                                    Idea: <strong>{app.ideaName}</strong> &middot; Round 1: <strong>{r1Attempts.length} attempt{r1Attempts.length === 1 ? '' : 's'}</strong> &middot; Round 2: <strong>{r2Attempts.length} attempt{r2Attempts.length === 1 ? '' : 's'}</strong>
+                                    Idea: <strong>{displayIdea(app) || '—'}</strong> &middot; Round 1: <strong>{r1Attempts.length} attempt{r1Attempts.length === 1 ? '' : 's'}</strong> &middot; Round 2: <strong>{r2Attempts.length} attempt{r2Attempts.length === 1 ? '' : 's'}</strong>
                                   </div>
                                 </div>
                                 <div style={{ display: 'flex', gap: '8px' }}>
@@ -465,7 +469,7 @@ const EvaluationsView = () => {
                                 </div>
                               </div>
 
-                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))', gap: '16px' }}>
                                 {/* Round 1 Detailed Attempts Box */}
                                 <div style={{ border: '1px solid var(--slate-200)', borderRadius: '8px', padding: '12px', background: '#fafafa' }}>
                                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
@@ -498,10 +502,10 @@ const EvaluationsView = () => {
                                             </td>
                                             <td style={{ padding: '6px 8px' }}>{fmtDate(att.date)}</td>
                                             <td style={{ padding: '6px 8px', fontWeight: 800, color: 'var(--cyan-700)' }}>
-                                              {att.scoreOutOf10}/10 <span style={{ fontSize: '10px', color: 'var(--slate-400)' }}>({att.total || 0} pts)</span>
+                                              {att.scoreOutOf10}/10 <span style={{ fontSize: '11px', color: 'var(--slate-400)' }}>({att.total || 0} pts)</span>
                                             </td>
                                             <td style={{ padding: '6px 8px' }}>
-                                              <span className={`badge ${att.outcome === 'selected' ? 'badge-success' : att.outcome === 'rejected' ? 'badge-danger' : 'badge-warning'}`} style={{ fontSize: '9.5px' }}>
+                                              <span className={`badge ${att.outcome === 'selected' ? 'badge-success' : att.outcome === 'rejected' ? 'badge-danger' : 'badge-warning'}`} style={{ fontSize: '11px' }}>
                                                 {att.outcome || 'Pending'}
                                               </span>
                                             </td>
@@ -547,10 +551,10 @@ const EvaluationsView = () => {
                                             </td>
                                             <td style={{ padding: '6px 8px' }}>{fmtDate(att.date)}</td>
                                             <td style={{ padding: '6px 8px', fontWeight: 800, color: 'var(--violet)' }}>
-                                              {att.scoreOutOf10}/10 <span style={{ fontSize: '10px', color: 'var(--slate-400)' }}>({att.total || 0} pts)</span>
+                                              {att.scoreOutOf10}/10 <span style={{ fontSize: '11px', color: 'var(--slate-400)' }}>({att.total || 0} pts)</span>
                                             </td>
                                             <td style={{ padding: '6px 8px' }}>
-                                              <span className={`badge ${att.outcome === 'selected' ? 'badge-success' : att.outcome === 'rejected' ? 'badge-danger' : 'badge-warning'}`} style={{ fontSize: '9.5px' }}>
+                                              <span className={`badge ${att.outcome === 'selected' ? 'badge-success' : att.outcome === 'rejected' ? 'badge-danger' : 'badge-warning'}`} style={{ fontSize: '11px' }}>
                                                 {att.outcome || 'Pending'}
                                               </span>
                                             </td>

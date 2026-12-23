@@ -1,0 +1,26 @@
+
+    /* Suppress Netlify floating badges and collaboration drawer to prevent layout disruption */
+    #nl-badge-frame,
+    #nl-hud-frame,
+    iframe[id*="nl-"],
+    iframe[title*="Netlify" i],
+    iframe[title*="Powered by Netlify" i],
+    iframe[src*="app.netlify.com"],
+    iframe[src*="netlify.com"],
+    netlify-drawer,
+    div[id*="netlify"],
+    .netlify-badge {
+      display: none !important;
+      visibility: hidden !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+      width: 0 !important;
+      height: 0 !important;
+      z-index: -9999 !important;
+      position: absolute !important;
+      left: -9999px !important;
+      top: -9999px !important;
+    }
+
+    /* WhatsApp button position and stacking live in src/index.css */
+  

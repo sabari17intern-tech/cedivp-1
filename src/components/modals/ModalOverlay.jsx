@@ -5,6 +5,7 @@ import SanctionGrantModal from './SanctionGrantModal';
 import ScoreSheetModal from './ScoreSheetModal';
 import AddApplicationModal from './AddApplicationModal';
 import SendNotificationModal from './SendNotificationModal';
+import MergeApplicationsModal from './MergeApplicationsModal';
 
 const ModalOverlay = () => {
   const { activeModal, closeModal } = useAuth();
@@ -13,7 +14,7 @@ const ModalOverlay = () => {
   return (
     <div className="overlay show" onClick={closeModal}>
       <div
-        className={`modal-box ${activeModal === 'excelImport' || activeModal === 'scoreSheet' || activeModal === 'addApp' || activeModal === 'sendNotification' ? 'wide' : ''}`}
+        className={`modal-box ${activeModal === 'excelImport' || activeModal === 'scoreSheet' || activeModal === 'addApp' || activeModal === 'sendNotification' || activeModal === 'mergeApps' ? 'wide' : ''}`}
         onClick={(e) => e.stopPropagation()}
       >
         {activeModal === 'excelImport' && <ExcelImportModal />}
@@ -21,6 +22,7 @@ const ModalOverlay = () => {
         {activeModal === 'scoreSheet' && <ScoreSheetModal />}
         {activeModal === 'addApp' && <AddApplicationModal />}
         {activeModal === 'sendNotification' && <SendNotificationModal />}
+        {activeModal === 'mergeApps' && <MergeApplicationsModal />}
       </div>
     </div>
   );

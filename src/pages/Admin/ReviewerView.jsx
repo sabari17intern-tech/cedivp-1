@@ -3,6 +3,9 @@ import { useAuth } from '../../context/AuthContext';
 import Icon from '../../components/common/Icon';
 import { REVIEWERS } from '../../services/dbStore';
 import { fmtDate, stageLabel, cleanAppId } from '../../services/utils';
+import { displayIdea } from '../../services/reportUtils';
+import { printReviewerActivity, evalMonths, filterRowsByMonth, monthLabel } from '../../services/reviewerPdf';
+import { printStudentReport } from '../../services/pdfService';
 
 /* ─── helpers ────────────────────────────────────────────────── */
 const ROUND_REVIEWER = {
@@ -104,12 +107,13 @@ const ReviewerCard = ({ reviewer, evalCount, selected, onClick }) => {
 
 /* ─── main page ──────────────────────────────────────────────── */
 const ReviewerView = () => {
-  const { db, openDrawer, navigate } = useAuth();
+  const { db, openDrawer, navigate, showToast } = useAuth();
   const applications = db.applications || [];
 
   const [selectedReviewer, setSelectedReviewer] = useState(REVIEWERS[0]?.name || '');
   const [search, setSearch] = useState('');
   const [outcomeFilter, setOutcomeFilter] = useState('all');
+  const [monthFilter, setMonthFilter] = useState('all');
 
   // Build per-reviewer evaluation data
   const reviewerData = REVIEWERS.map(rev => ({
@@ -120,7 +124,10 @@ const ReviewerView = () => {
   const activeReviewer = reviewerData.find(r => r.name === selectedReviewer);
   const allEvals = activeReviewer?.evals || [];
 
+  const months = evalMonths(allEvals);
+  const monthOk = new Set(filterRowsByMonth(allEvals, monthFilter));
   const filteredEvals = allEvals.filter(e => {
+    if (!monthOk.has(e)) return false;
     if (outcomeFilter !== 'all' && e.outcome !== outcomeFilter) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
@@ -135,6 +142,25 @@ const ReviewerView = () => {
   const totalScore = allEvals.length
     ? (allEvals.reduce((s, e) => s + (Number(e.score) || 0), 0) / allEvals.length).toFixed(1)
     : '—';
+
+  const OUTCOME_LABEL = { all: 'All outcomes', selected: 'Selected only', pending: 'Pending only', rejected: 'Rejected only' };
+  const downloadAllPdf = () => {
+    if (!filteredEvals.length) { showToast('Nothing to download for this reviewer and filter.', 'warning'); return; }
+    const filterLabel = [OUTCOME_LABEL[outcomeFilter], search.trim() ? `search "${search.trim()}"` : ''].filter(Boolean).join(' · ');
+    if (!printReviewerActivity(activeReviewer.name, filteredEvals, { filterLabel, month: monthFilter })) {
+      showToast('Allow pop-ups for this site to download the PDF.', 'warning');
+    }
+  };
+  // One month's PDF straight away (all outcomes), whatever the filters on screen.
+  const downloadMonthPdf = (m) => {
+    const rows = filterRowsByMonth(allEvals, m);
+    if (!printReviewerActivity(activeReviewer.name, rows, { filterLabel: 'All outcomes', month: m })) {
+      showToast('Allow pop-ups for this site to download the PDF.', 'warning');
+    }
+  };
+  const downloadOnePdf = (app) => {
+    if (printStudentReport(app) === false) showToast('Allow pop-ups for this site to download the PDF.', 'warning');
+  };
 
   const selectedCount = allEvals.filter(e => e.outcome === 'selected').length;
   const rejectedCount = allEvals.filter(e => e.outcome === 'rejected').length;
@@ -152,7 +178,7 @@ const ReviewerView = () => {
       </div>
 
       {/* Two-column layout */}
-      <div style={{ display: 'grid', gridTemplateColumns: '280px 1fr', gap: '20px', alignItems: 'start' }}>
+      <div className="reviewer-layout">
 
         {/* ── LEFT COLUMN: Reviewer selector ── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -169,7 +195,7 @@ const ReviewerView = () => {
               reviewer={rev}
               evalCount={rev.evals.length}
               selected={selectedReviewer === rev.name}
-              onClick={() => { setSelectedReviewer(rev.name); setSearch(''); setOutcomeFilter('all'); }}
+              onClick={() => { setSelectedReviewer(rev.name); setSearch(''); setOutcomeFilter('all'); setMonthFilter('all'); }}
             />
           ))}
 
@@ -260,7 +286,39 @@ const ReviewerView = () => {
                     <option value="pending">Pending</option>
                     <option value="rejected">Rejected</option>
                   </select>
+                  <select
+                    className="tbl-filter"
+                    value={monthFilter}
+                    onChange={e => setMonthFilter(e.target.value)}
+                    aria-label="Month"
+                  >
+                    <option value="all">All months</option>
+                    {months.map(m => <option key={m} value={m}>{monthLabel(m)}</option>)}
+                  </select>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={downloadAllPdf}
+                    disabled={!filteredEvals.length}
+                    title="Download every evaluation shown below as one PDF"
+                  >
+                    <Icon name="download" size={14} /> Download all as PDF ({filteredEvals.length})
+                  </button>
                 </div>
+
+                {/* Monthly downloads */}
+                {months.length > 0 && (
+                  <div className="month-downloads">
+                    <span className="month-downloads-label"><Icon name="calendar" size={13} /> Monthly PDF:</span>
+                    {months.map(m => {
+                      const n = filterRowsByMonth(allEvals, m).length;
+                      return (
+                        <button key={m} className="btn btn-secondary btn-xs" onClick={() => downloadMonthPdf(m)} title={`Download ${monthLabel(m)} evaluations by ${activeReviewer.name} as PDF`}>
+                          <Icon name="download" size={12} /> {monthLabel(m)} ({n})
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {/* Table */}
                 <div className="tbl-scroll">
@@ -289,14 +347,14 @@ const ReviewerView = () => {
                               <td className="cell-id">{cleanAppId(e.app.applicationId)}</td>
                               <td className="cell-strong">{e.app.applicantName}</td>
                               <td style={{ maxWidth: '160px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {e.app.ideaName || '—'}
+                                {displayIdea(e.app) || '—'}
                               </td>
                               <td>
                                 <span className={`badge ${e.roundKey === 'r1' ? 'badge-info' : 'badge-warning'}`}>
                                   {e.roundLabel}
                                 </span>
                                 {e.attemptCount > 0 && (
-                                  <div style={{ fontSize: '10px', color: 'var(--slate-500)', marginTop: '2px', fontWeight: 600 }}>
+                                  <div style={{ fontSize: '11px', color: 'var(--slate-500)', marginTop: '2px', fontWeight: 600 }}>
                                     {e.attemptCount} {e.attemptCount === 1 ? 'Attempt' : 'Attempts'}
                                     {e.attemptCount > 1 && ` (Att #${e.attemptNumber})`}
                                   </div>
@@ -331,6 +389,13 @@ const ReviewerView = () => {
                                   >
                                     <Icon name="eye" />
                                     View
+                                  </button>
+                                  <button
+                                    className="btn btn-ghost btn-sm"
+                                    onClick={() => downloadOnePdf(e.app)}
+                                    title="Download this startup's report as PDF"
+                                  >
+                                    <Icon name="printer" />
                                   </button>
                                   <button
                                     className="btn btn-ghost btn-sm"

@@ -12,38 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <style>
-    /* Suppress Netlify floating badges and collaboration drawer to prevent layout disruption */
-    #nl-badge-frame,
-    #nl-hud-frame,
-    iframe[id*="nl-"],
-    iframe[title*="Netlify" i],
-    iframe[title*="Powered by Netlify" i],
-    iframe[src*="app.netlify.com"],
-    iframe[src*="netlify.com"],
-    netlify-drawer,
-    div[id*="netlify"],
-    .netlify-badge {
-      display: none !important;
-      visibility: hidden !important;
-      opacity: 0 !important;
-      pointer-events: none !important;
-      width: 0 !important;
-      height: 0 !important;
-      z-index: -9999 !important;
-      position: absolute !important;
-      left: -9999px !important;
-      top: -9999px !important;
-    }
-
-    /* Keep WhatsApp Support Button Always on Top */
-    .whatsapp-float-btn {
-      position: fixed !important;
-      bottom: 24px !important;
-      right: 24px !important;
-      z-index: 2147483647 !important;
-    }
-  </style>
+  <link rel="stylesheet" href="/netlify-hide.css">
 </head>
 <body>
   <div id="root"></div>

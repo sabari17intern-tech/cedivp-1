@@ -1,944 +1,434 @@
-import React, { useState, useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../../components/common/Icon';
-import { exportApplicationsExcel, exportEvaluationsExcel } from '../../services/excelService';
-import { printStudentEvaluationReport, printStudentReport } from '../../services/pdfService';
-import { stageLabel, cleanCollegeName, todayISO, fmtDate } from '../../services/utils';
-import { getRoundAttempts } from '../../services/dbStore';
+import AttemptsChart from '../../components/common/AttemptsChart';
+import { exportReportExcel, reportWorkbookBase64 } from '../../services/excelService';
+import { printSummaryReport, printOnePageReports, printStudentEvaluationReport, printStudentReport } from '../../services/pdfService';
+import { stageLabel, fmtDate, todayISO } from '../../services/utils';
+import { EVALUATORS, appAttempts, isEvaluated, isFunded, displayIdea, filterByEvaluator, attemptSeries, hasAttemptGraph } from '../../services/reportUtils';
+import { uploadToDrive, isDriveUrl, DRIVE_FOLDER_URL } from '../../services/driveService';
+import EvaluationLog from './EvaluationLog';
+
+const monthOf = (d) => String(d || '').slice(0, 7);
+const dayOf = (d) => String(d || '').slice(0, 10);
+
+const LEVELS = { summary: 'Summary', onepage: 'OnePage', detailed: 'Detailed' };
 
 const ReportsView = () => {
-  const { db, showToast } = useAuth();
+  const { db, showToast, navigate } = useAuth();
   const applications = db.applications || [];
+  const driveUrl = db.meta?.driveUploadUrl || '';
 
-  // Filter & search state
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('all'); // 'all' | 'evaluated' | 'r1_done' | 'r2_done' | 'selected'
-  const [batchFilter, setBatchFilter] = useState('all');
-  const [selectedIds, setSelectedIds] = useState(new Set());
+  const [scope, setScope] = useState('all');          // all | day | month | startup
+  const [day, setDay] = useState('');
+  const [month, setMonth] = useState('');
+  const [monthBasis, setMonthBasis] = useState('any'); // any | reg | eval
+  const [startupId, setStartupId] = useState('');
+  const [startupQuery, setStartupQuery] = useState('');
+  const [evaluator, setEvaluator] = useState('all');  // all | evaluator name
+  const [funding, setFunding] = useState('all');      // all | funded | not_funded
+  const [level, setLevel] = useState('summary');
+  const [showLog, setShowLog] = useState(false);
+  const [savingDrive, setSavingDrive] = useState(false);
 
-  // Calendar date report state
-  const [calendarDate, setCalendarDate] = useState('');
-  const [dateMode, setDateMode] = useState('any'); // 'any' | 'eval' | 'reg'
-  const [applyDateToTable, setApplyDateToTable] = useState(false);
+  const evalDates = (a) => appAttempts(a).map(x => x.date).filter(Boolean);
 
-  // Distinct batches
-  const batches = useMemo(() => {
+  const availableMonths = useMemo(() => {
     const set = new Set();
-    applications.forEach(a => { if (a.batch) set.add(a.batch); });
-    return Array.from(set);
-  }, [applications]);
-
-  // Helper getters
-  const getR1 = (app) => {
-    const r1 = app.rounds?.r1;
-    const attempts = getRoundAttempts(r1);
-    const latest = attempts.length ? attempts[attempts.length - 1] : null;
-    const score = r1?.scoreOutOf10 !== undefined ? r1.scoreOutOf10 : latest?.scoreOutOf10;
-    const status = r1?.status || latest?.outcome || (score !== undefined ? 'Evaluated' : 'Pending');
-    const date = (r1?.date || latest?.date || '').slice(0, 10);
-    return { score, status, date, attempts, attemptCount: attempts.length };
-  };
-
-  const getR2 = (app) => {
-    const r2 = app.rounds?.r2;
-    const attempts = getRoundAttempts(r2);
-    const latest = attempts.length ? attempts[attempts.length - 1] : null;
-    const score = r2?.scoreOutOf10 !== undefined ? r2.scoreOutOf10 : latest?.scoreOutOf10;
-    const status = r2?.status || latest?.outcome || (score !== undefined ? 'Evaluated' : 'Pending');
-    const date = (r2?.date || latest?.date || '').slice(0, 10);
-    return { score, status, date, attempts, attemptCount: attempts.length };
-  };
-
-  const isEvaluated = (app) => {
-    return getR1(app).score !== undefined || getR2(app).score !== undefined;
-  };
-
-  // Available dates with recorded evaluations or registrations
-  const availableDates = useMemo(() => {
-    const evalDates = new Set();
-    const regDates = new Set();
-
     applications.forEach(a => {
-      const r1 = getR1(a);
-      const r2 = getR2(a);
-      if (r1.date) evalDates.add(r1.date);
-      if (r2.date) evalDates.add(r2.date);
-      if (a.createdDate) regDates.add(a.createdDate.slice(0, 10));
+      if (a.createdDate) set.add(monthOf(a.createdDate));
+      evalDates(a).forEach(d => set.add(monthOf(d)));
     });
-
-    return {
-      evalDates: Array.from(evalDates).sort().reverse(),
-      regDates: Array.from(regDates).sort().reverse()
-    };
+    return Array.from(set).filter(m => /^\d{4}-\d{2}$/.test(m)).sort().reverse();
   }, [applications]);
 
-  // Date matcher
-  const matchesDate = (app, dateStr, mode) => {
-    if (!dateStr) return true;
-    const d = dateStr.trim();
-
-    const r1 = getR1(app);
-    const r2 = getR2(app);
-    const isEvalDate = r1.date === d || r2.date === d;
-    if (mode === 'eval') return isEvalDate;
-
-    const regDate = (app.createdDate || '').slice(0, 10);
-    if (mode === 'reg') return regDate === d;
-
-    // 'any' mode: matches evaluation date, registration date, updated date, or history log
-    const updatedDate = (app.lastUpdated || '').slice(0, 10);
-    const hasHistory = app.history && app.history.some(h => (h.date || '').slice(0, 10) === d);
-
-    return isEvalDate || regDate === d || updatedDate === d || hasHistory;
-  };
-
-  // Applications matching the currently selected calendar date
-  const dateMatchedApps = useMemo(() => {
-    if (!calendarDate) return [];
-    return applications.filter(a => matchesDate(a, calendarDate, dateMode));
-  }, [applications, calendarDate, dateMode]);
-
-  // Metrics summary
-  const metrics = useMemo(() => {
-    let r1Done = 0;
-    let r2Done = 0;
-    let r1TotalAttempts = 0;
-    let r2TotalAttempts = 0;
-    let multiAttemptCount = 0;
-    let totalEvaluated = 0;
-    let selected = 0;
-
+  const availableDays = useMemo(() => {
+    const set = new Set();
     applications.forEach(a => {
-      const r1 = getR1(a);
-      const r2 = getR2(a);
-      if (r1.score !== undefined) {
-        r1Done++;
-        r1TotalAttempts += r1.attemptCount;
-      }
-      if (r2.score !== undefined) {
-        r2Done++;
-        r2TotalAttempts += r2.attemptCount;
-      }
-      if (r1.attemptCount > 1 || r2.attemptCount > 1) {
-        multiAttemptCount++;
-      }
-      if (r1.score !== undefined || r2.score !== undefined) totalEvaluated++;
-      if (r2.status === 'selected' || r1.status === 'selected' || a.status === 'selected') selected++;
+      if (a.createdDate) set.add(dayOf(a.createdDate));
+      evalDates(a).forEach(d => set.add(dayOf(d)));
     });
-
-    return { total: applications.length, totalEvaluated, r1Done, r1TotalAttempts, r2Done, r2TotalAttempts, multiAttemptCount, selected };
+    return Array.from(set).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().reverse();
   }, [applications]);
 
-  // Filtered applications list for choosable table
-  const filteredApps = useMemo(() => {
-    return applications.filter(app => {
-      if (search.trim()) {
-        const q = search.trim().toLowerCase();
-        const match =
-          (app.applicationId && app.applicationId.toLowerCase().includes(q)) ||
-          (app.applicantName && app.applicantName.toLowerCase().includes(q)) ||
-          (app.college && app.college.toLowerCase().includes(q)) ||
-          (app.ideaName && app.ideaName.toLowerCase().includes(q)) ||
-          (app.department && app.department.toLowerCase().includes(q)) ||
-          (app.rollNumber && app.rollNumber.toLowerCase().includes(q)) ||
-          (app.phone && app.phone.includes(q));
-        if (!match) return false;
-      }
-
-      if (batchFilter !== 'all' && app.batch !== batchFilter) {
-        return false;
-      }
-
-      if (applyDateToTable && calendarDate) {
-        if (!matchesDate(app, calendarDate, dateMode)) return false;
-      }
-
-      const r1 = getR1(app);
-      const r2 = getR2(app);
-
-      if (filter === 'evaluated') {
-        return r1.score !== undefined || r2.score !== undefined;
-      }
-      if (filter === 'r1_done') {
-        return r1.score !== undefined;
-      }
-      if (filter === 'r2_done') {
-        return r2.score !== undefined;
-      }
-      if (filter === 'multi_attempt') {
-        return r1.attemptCount > 1 || r2.attemptCount > 1;
-      }
-      if (filter === 'selected') {
-        return r2.status === 'selected' || r1.status === 'selected' || app.status === 'selected';
-      }
-
-      return true;
-    });
-  }, [applications, search, filter, batchFilter, applyDateToTable, calendarDate, dateMode]);
-
-  // Selection handlers
-  const handleToggleSelect = (id) => {
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const matchesPeriod = (a, cut, value) => {
+    if (!value) return true;
+    const reg = cut(a.createdDate) === value;
+    const ev = evalDates(a).some(d => cut(d) === value);
+    if (monthBasis === 'reg') return reg;
+    if (monthBasis === 'eval') return ev;
+    return reg || ev || cut(a.lastUpdated) === value || (a.history || []).some(h => cut(h.date) === value);
   };
 
-  const isAllVisibleSelected = filteredApps.length > 0 && filteredApps.every(a => selectedIds.has(a.applicationId));
+  const startupMatches = useMemo(() => {
+    const q = startupQuery.trim().toLowerCase();
+    const list = q
+      ? applications.filter(a => [a.applicantName, displayIdea(a), a.applicationId, a.phone, a.college].some(v => String(v || '').toLowerCase().includes(q)))
+      : applications;
+    // Evaluated founders first; the rest stay visible but cannot be picked.
+    return [...list].sort((x, y) => Number(isEvaluated(y)) - Number(isEvaluated(x))).slice(0, 50);
+  }, [applications, startupQuery]);
 
-  const handleToggleSelectAllVisible = () => {
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      if (isAllVisibleSelected) {
-        filteredApps.forEach(a => next.delete(a.applicationId));
-      } else {
-        filteredApps.forEach(a => next.add(a.applicationId));
-      }
-      return next;
-    });
+  // Startups in the chosen period / startup and funding, before the evaluator filter.
+  const scopedAllEvaluators = useMemo(() => {
+    let list = applications;
+    if (scope === 'startup') list = applications.filter(a => a.applicationId === startupId);
+    if (scope === 'month') list = applications.filter(a => matchesPeriod(a, monthOf, month));
+    if (scope === 'day') list = applications.filter(a => matchesPeriod(a, dayOf, day));
+    if (funding === 'funded') list = list.filter(isFunded);
+    if (funding === 'not_funded') list = list.filter(a => !isFunded(a));
+    return list;
+  }, [applications, scope, month, day, monthBasis, startupId, funding]);
+  const scoped = useMemo(() => filterByEvaluator(scopedAllEvaluators, evaluator), [scopedAllEvaluators, evaluator]);
+
+  // Only evaluated startups can be reported / downloaded.
+  const selectedApps = useMemo(() => scoped.filter(isEvaluated), [scoped]);
+  const skipped = scoped.length - selectedApps.length;
+  const fundedApps = selectedApps.filter(isFunded);
+  const notFundedApps = selectedApps.filter(a => !isFunded(a));
+  // Only startups with 2 or more marks get a graph; a single mark has nothing to compare.
+  const graphApps = useMemo(() => selectedApps.filter(hasAttemptGraph), [selectedApps]);
+  const series = useMemo(() => attemptSeries(graphApps, evaluator), [graphApps, evaluator]);
+
+  const stats = useMemo(() => ({
+    total: applications.length,
+    evaluated: applications.filter(isEvaluated).length,
+    funded: applications.filter(isFunded).length,
+    notFunded: applications.filter(a => !isFunded(a)).length
+  }), [applications]);
+
+  // Who evaluated what: per evaluator, in the chosen period / funding (ignores the evaluator filter).
+  const byEvaluator = useMemo(() => EVALUATORS.map(e => {
+    const base = scopedAllEvaluators;
+    const atts = [];
+    base.forEach(a => appAttempts(a).forEach(x => { if (x.by === e.name) atts.push(x); }));
+    const startups = new Set();
+    base.forEach(a => { if (appAttempts(a).some(x => x.by === e.name)) startups.add(a.applicationId); });
+    const scored = atts.filter(x => x.score !== null);
+    const avg = scored.length ? Math.round((scored.reduce((s, x) => s + x.score, 0) / scored.length) * 10) / 10 : null;
+    return { ...e, startups: startups.size, attempts: atts.length, avg };
+  }), [scopedAllEvaluators]);
+
+  const evaluatorLabel = evaluator === 'all' ? '' : ` · ${evaluator}`;
+  const fundingLabel = funding === 'funded' ? ' · Funded' : funding === 'not_funded' ? ' · Not funded' : '';
+  const scopeLabel = (scope === 'startup'
+    ? (selectedApps[0] ? `${selectedApps[0].applicantName} (${selectedApps[0].applicationId})` : 'Startup')
+    : scope === 'month' ? `Month ${month || '—'}` : scope === 'day' ? `Day ${day ? fmtDate(day) : '—'}` : 'All Startups') + evaluatorLabel + fundingLabel;
+
+  const fileStem = () => {
+    const base = scope === 'startup' ? (selectedApps[0]?.applicationId || 'startup') : scope === 'month' ? `Month-${month}` : scope === 'day' ? `Day-${day}` : 'All';
+    const ev = evaluator === 'all' ? '' : '-' + evaluator.replace(/\W+/g, '');
+    const fu = funding === 'all' ? '' : '-' + (funding === 'funded' ? 'Funded' : 'NotFunded');
+    return `CED-${LEVELS[level]}-Report-${base}${ev}${fu}`;
   };
 
-  const handleClearSelection = () => {
-    setSelectedIds(new Set());
+  const guard = () => {
+    if (scope === 'month' && !month) { showToast('Pick a month first.', 'warning'); return false; }
+    if (scope === 'day' && !day) { showToast('Pick a day first.', 'warning'); return false; }
+    if (scope === 'startup' && !startupId) { showToast('Choose an evaluated startup first.', 'warning'); return false; }
+    if (!selectedApps.length) { showToast('No evaluated startups match this selection.', 'warning'); return false; }
+    return true;
   };
 
-  // ── Calendar Date Download Handlers ──
-  const handleDownloadDateReportPDF = () => {
-    if (!calendarDate) {
-      showToast('Please select a date from the calendar first.', 'warning');
+  const downloadExcel = () => {
+    if (!guard()) return;
+    const ok = exportReportExcel(selectedApps, `${fileStem()}.xlsx`, { level, evaluator });
+    showToast(ok ? `Excel downloaded (${selectedApps.length} record${selectedApps.length > 1 ? 's' : ''}).` : 'Could not create the Excel file.', ok ? 'success' : 'error');
+  };
+
+  const downloadPdf = () => {
+    if (!guard()) return;
+    const title = `${level === 'detailed' ? 'Detailed' : level === 'onepage' ? 'One-Page' : 'Summary'} Report — ${scopeLabel}`;
+    let ok;
+    if (level === 'summary') ok = printSummaryReport(selectedApps, title, { evaluator });
+    else if (level === 'onepage') ok = printOnePageReports(selectedApps, title);
+    else if (scope === 'startup') { printStudentReport(selectedApps[0]); ok = true; }
+    else ok = printStudentEvaluationReport(selectedApps, title);
+    if (!ok) showToast('Could not open the print window. Please allow pop-ups for this site.', 'error');
+    else showToast('Report opened — choose “Save as PDF” in the print dialog.', 'success');
+  };
+
+  const saveToDrive = async () => {
+    if (!guard()) return;
+    if (!isDriveUrl(driveUrl)) {
+      showToast('Drive is not connected yet. Add the Drive upload link in Settings → Google Drive.', 'warning');
       return;
     }
-    if (!dateMatchedApps.length) {
-      showToast(`No records found for ${fmtDate(calendarDate)}. Try another date.`, 'warning');
-      return;
-    }
-    const modeLabel = dateMode === 'eval' ? 'Evaluation' : dateMode === 'reg' ? 'Registration' : 'Daily Activity';
-    const title = `${modeLabel} Report — ${fmtDate(calendarDate)} (${dateMatchedApps.length} Candidates)`;
-    const ok = printStudentEvaluationReport(dateMatchedApps, title);
-    if (ok) {
-      showToast(`Compiling report for ${fmtDate(calendarDate)} (${dateMatchedApps.length} students)...`, 'success');
-    } else {
-      showToast('Could not open print window. Please allow popups.', 'error');
-    }
-  };
-
-  const handleDownloadDateReportExcel = () => {
-    if (!calendarDate) {
-      showToast('Please select a date from the calendar first.', 'warning');
-      return;
-    }
-    if (!dateMatchedApps.length) {
-      showToast(`No records found for ${fmtDate(calendarDate)}. Try another date.`, 'warning');
-      return;
-    }
-    exportEvaluationsExcel(dateMatchedApps, `CED-Report-${calendarDate}.xlsx`);
-    showToast(`Exported ${dateMatchedApps.length} record(s) for ${calendarDate} to Excel.`, 'success');
-  };
-
-  // ── Global Download Handlers (All students once) ──
-  const handleDownloadAllEvaluationsPDF = () => {
-    const targets = applications.filter(isEvaluated);
-    const toPrint = targets.length > 0 ? targets : applications;
-    const ok = printStudentEvaluationReport(toPrint, `Comprehensive Evaluation Dossier - All ${toPrint.length} Students`);
-    if (ok) {
-      showToast(`Generating unified evaluation report for all ${toPrint.length} students...`, 'success');
-    } else {
-      showToast('Could not open print window. Please allow popups in your browser.', 'error');
+    setSavingDrive(true);
+    try {
+      const out = await uploadToDrive(driveUrl, {
+        name: `${fileStem()}-${todayISO()}.xlsx`,
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        base64: reportWorkbookBase64(selectedApps, { level, evaluator })
+      });
+      showToast('Saved to the CED Drive folder.', 'success');
+      if (out.url) window.open(out.url, '_blank', 'noopener');
+    } catch (e) {
+      showToast(e.message || 'Could not save to Drive.', 'error');
+    } finally {
+      setSavingDrive(false);
     }
   };
 
-  const handleDownloadAllEvaluationsExcel = () => {
-    const targets = applications.filter(isEvaluated);
-    const toExport = targets.length > 0 ? targets : applications;
-    exportEvaluationsExcel(toExport, `CED-All-Students-Evaluations-${toExport.length}.xlsx`);
-    showToast(`Exported evaluation records for ${toExport.length} students to Excel.`, 'success');
+  const choice = (active) => ({
+    flex: 1, minWidth: 'min(150px, 100%)', padding: '12px 14px', borderRadius: '10px', cursor: 'pointer', textAlign: 'left',
+    border: active ? '2px solid var(--cyan-700)' : '1.5px solid var(--slate-200)',
+    background: active ? 'var(--cyan-50, #ecfeff)' : '#fff', color: 'var(--navy-900)'
+  });
+  const chip = (active) => ({
+    padding: '7px 14px', borderRadius: '999px', cursor: 'pointer', fontSize: '13px', fontWeight: active ? 800 : 600,
+    border: active ? '2px solid var(--cyan-700)' : '1.5px solid var(--slate-200)',
+    background: active ? 'var(--cyan-50, #ecfeff)' : '#fff', color: 'var(--navy-900)'
+  });
+  const stepTitle = { fontWeight: 800, fontSize: '13px', color: 'var(--navy-900)', margin: '0 0 10px' };
+  const muted = { fontSize: '12px', color: 'var(--slate-500)' };
+
+  const attemptsText = (a, round) => {
+    const list = appAttempts(a).filter(x => x.round === round && (evaluator === 'all' || x.by === evaluator));
+    return list.length ? list.map(x => `A${x.attemptNumber}: ${x.score === null ? (x.outcome || 'evaluated') : x.score + '/10'}`).join(' · ') : '—';
   };
 
-  // ── Choosable Download Handlers (Selected students) ──
-  const handleDownloadSelectedPDF = () => {
-    const targets = applications.filter(a => selectedIds.has(a.applicationId));
-    if (!targets.length) {
-      showToast('Please select at least one student from the table below.', 'warning');
-      return;
-    }
-    const title = targets.length === 1
-      ? `Student Evaluation Dossier — ${targets[0].applicantName} (${targets[0].applicationId})`
-      : `Selected Students Evaluation Dossier (${targets.length} Candidates)`;
-    const ok = printStudentEvaluationReport(targets, title);
-    if (ok) {
-      showToast(`Generating evaluation report for ${targets.length} selected student(s)...`, 'success');
-    } else {
-      showToast('Could not open print window. Please allow popups.', 'error');
-    }
-  };
-
-  const handleDownloadSelectedExcel = () => {
-    const targets = applications.filter(a => selectedIds.has(a.applicationId));
-    if (!targets.length) {
-      showToast('Please select at least one student from the table below.', 'warning');
-      return;
-    }
-    exportEvaluationsExcel(targets, `CED-Selected-Evaluations-${targets.length}-Students.xlsx`);
-    showToast(`Exported ${targets.length} selected student evaluation(s) to Excel.`, 'success');
-  };
-
-  // ── Single Row Handlers ──
-  const handleDownloadSinglePDF = (app) => {
-    const ok = printStudentEvaluationReport([app], `Evaluation Assessment Report — ${app.applicantName} (${app.applicationId})`);
-    if (ok) {
-      showToast(`Preparing evaluation report for ${app.applicantName}...`, 'success');
-    } else {
-      showToast('Could not open print window. Please allow popups.', 'error');
-    }
-  };
-
-  const handleDownloadSingleExcel = (app) => {
-    exportEvaluationsExcel([app], `CED-Evaluation-${app.applicationId}-${app.applicantName.replace(/\s+/g, '_')}.xlsx`);
-    showToast(`Exported evaluation for ${app.applicantName} to Excel.`, 'success');
-  };
+  const previewTable = (title, list, tone) => (
+    <div className="card" style={{ marginTop: '18px', overflow: 'hidden' }}>
+      <div style={{ padding: '14px 20px', fontWeight: 800, fontSize: '14px', color: 'var(--navy-900)', borderBottom: '1px solid var(--slate-200)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <span style={{ width: 10, height: 10, borderRadius: 10, background: tone, display: 'inline-block' }} />
+        {title} <span style={{ ...muted, fontWeight: 600 }}>({list.length}{list.length > 15 ? ', first 15 shown' : ''})</span>
+      </div>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="rv-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+          <thead>
+            <tr style={{ background: 'var(--slate-50)', textAlign: 'left' }}>
+              {['Grant ID', 'Founder', 'Startup', 'Stage', 'Round 1', 'Round 2', 'Status'].map(h => (
+                <th key={h} style={{ padding: '9px 12px', fontSize: '11.5px', color: 'var(--slate-600)' }}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {list.slice(0, 15).map(a => (
+              <tr key={a.applicationId} style={{ borderTop: '1px solid var(--slate-100)' }}>
+                <td style={{ padding: '8px 12px', fontFamily: 'var(--font-mono)' }}>{a.applicationId}</td>
+                <td style={{ padding: '8px 12px', fontWeight: 600 }}>{a.applicantName}</td>
+                <td style={{ padding: '8px 12px' }}>{displayIdea(a) || '—'}</td>
+                <td style={{ padding: '8px 12px' }}>{stageLabel(a.stage)}</td>
+                <td style={{ padding: '8px 12px' }}>{attemptsText(a, 1)}</td>
+                <td style={{ padding: '8px 12px' }}>{attemptsText(a, 2)}</td>
+                <td style={{ padding: '8px 12px' }}>{String(a.status || '').toUpperCase()}</td>
+              </tr>
+            ))}
+            {list.length === 0 && (
+              <tr><td colSpan={7} style={{ padding: '16px', textAlign: 'center', color: 'var(--slate-500)' }}>None in this selection.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 
   return (
     <div>
-      {/* ── Top Header ── */}
       <div className="page-head">
         <div>
-          <h1>Reports &amp; Export Center</h1>
-          <div className="desc">
-            Download date-specific reports, comprehensive student evaluation dossiers, custom choosable student reports, and master datasets.
-          </div>
+          <h1>Reports</h1>
+          <div className="desc">Choose startups, filter by evaluator and funding, then download. Only evaluated startups are included.</div>
         </div>
       </div>
 
-      {/* ── Top Metrics Overview ── */}
       <div className="reports-stats-grid">
-        <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid var(--navy-900)' }}>
-          <div style={{ fontSize: '11px', textTransform: 'uppercase', color: 'var(--slate-500)', fontWeight: 700 }}>
-            Total Applications
+        {[
+          ['Total applications', stats.total],
+          ['Evaluated', stats.evaluated],
+          ['Funded', stats.funded],
+          ['Not funded', stats.notFunded]
+        ].map(([label, value]) => (
+          <div key={label} className="card" style={{ padding: '14px 18px' }}>
+            <div style={{ fontSize: '11px', textTransform: 'uppercase', color: 'var(--slate-500)', fontWeight: 700 }}>{label}</div>
+            <div style={{ fontSize: 'clamp(16px, 4.6vw, 22px)', fontWeight: 800, color: 'var(--navy-900)', marginTop: '4px' }}>{value}</div>
           </div>
-          <div style={{ fontSize: '24px', fontWeight: 800, color: 'var(--navy-900)', marginTop: '4px' }}>
-            {metrics.total}
-          </div>
-          <div style={{ fontSize: '12px', color: 'var(--slate-400)', marginTop: '2px' }}>Registered in database</div>
-        </div>
-
-        <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid var(--cyan-600)' }}>
-          <div style={{ fontSize: '11px', textTransform: 'uppercase', color: 'var(--cyan-700)', fontWeight: 700 }}>
-            Round 1 Evaluated
-          </div>
-          <div style={{ fontSize: '24px', fontWeight: 800, color: 'var(--cyan-700)', marginTop: '4px' }}>
-            {metrics.r1Done}{' '}
-            <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--slate-500)' }}>
-              ({metrics.r1TotalAttempts} attempts)
-            </span>
-          </div>
-          <div style={{ fontSize: '12px', color: 'var(--slate-400)', marginTop: '2px' }}>Screening &amp; Feasibility</div>
-        </div>
-
-        <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid #6366f1' }}>
-          <div style={{ fontSize: '11px', textTransform: 'uppercase', color: '#6366f1', fontWeight: 700 }}>
-            Round 2 Evaluated
-          </div>
-          <div style={{ fontSize: '24px', fontWeight: 800, color: '#6366f1', marginTop: '4px' }}>
-            {metrics.r2Done}{' '}
-            <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--slate-500)' }}>
-              ({metrics.r2TotalAttempts} attempts)
-            </span>
-          </div>
-          <div style={{ fontSize: '12px', color: 'var(--slate-400)', marginTop: '2px' }}>Commercial &amp; Prototype</div>
-        </div>
-
-        <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid var(--success)' }}>
-          <div style={{ fontSize: '11px', textTransform: 'uppercase', color: 'var(--success)', fontWeight: 700 }}>
-            Qualified / Selected
-          </div>
-          <div style={{ fontSize: '24px', fontWeight: 800, color: 'var(--success)', marginTop: '4px' }}>
-            {metrics.selected}
-          </div>
-          <div style={{ fontSize: '12px', color: 'var(--slate-400)', marginTop: '2px' }}>Approved for grant support</div>
-        </div>
+        ))}
       </div>
 
-      {/* ── CALENDAR DATE REPORT GENERATOR CARD ── */}
-      <div
-        className="card"
-        style={{
-          padding: '22px 24px',
-          marginBottom: '26px',
-          background: 'linear-gradient(135deg, #EFF6FF 0%, #F0FDF4 100%)',
-          border: '1.5px solid var(--cyan-600)',
-          borderRadius: '12px',
-          boxShadow: 'var(--shadow-sm)'
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div style={{
-              width: '40px',
-              height: '40px',
-              borderRadius: '10px',
-              background: 'var(--cyan-700)',
-              color: '#fff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              boxShadow: '0 4px 10px rgba(11, 110, 138, 0.25)'
-            }}>
-              <Icon name="calendar" size={20} />
-            </div>
-            <div>
-              <h3 style={{ fontSize: '17px', margin: 0, color: 'var(--navy-900)' }}>
-                Calendar Date Report &amp; Daily Dossier
-              </h3>
-              <div style={{ fontSize: '12.5px', color: 'var(--slate-600)' }}>
-                Select any calendar date to download the official evaluation report, scorecard, and dataset for that specific day.
-              </div>
-            </div>
-          </div>
-
-          {/* Quick Date Chips */}
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-            <span style={{ fontSize: '11.5px', color: 'var(--slate-500)', fontWeight: 700, textTransform: 'uppercase' }}>Quick Pick:</span>
-            <button
-              className="btn btn-secondary btn-xs"
-              onClick={() => { setCalendarDate(todayISO()); setApplyDateToTable(true); }}
-              style={{ fontWeight: 600 }}
-            >
-              Today
+      <div className="card" style={{ padding: '22px 24px', marginTop: '18px' }}>
+        {/* Step 1 */}
+        <div style={{ marginBottom: '22px' }}>
+          <h3 style={stepTitle}>1. Which startups?</h3>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            <button type="button" style={choice(scope === 'all')} onClick={() => setScope('all')}>
+              <b>All startups</b><div style={muted}>Everyone evaluated so far</div>
             </button>
-            {availableDates.evalDates.slice(0, 3).map(d => (
-              <button
-                key={d}
-                className="btn btn-secondary btn-xs"
-                onClick={() => { setCalendarDate(d); setApplyDateToTable(true); }}
-                style={{
-                  fontWeight: calendarDate === d ? 800 : 600,
-                  borderColor: calendarDate === d ? 'var(--cyan-700)' : 'var(--slate-300)',
-                  color: calendarDate === d ? 'var(--cyan-700)' : 'var(--slate-700)'
-                }}
-              >
-                {fmtDate(d)}
-              </button>
-            ))}
-            {calendarDate && (
-              <button
-                className="btn btn-ghost btn-xs"
-                onClick={() => { setCalendarDate(''); setApplyDateToTable(false); }}
-                style={{ color: 'var(--danger)', fontWeight: 700 }}
-              >
-                Clear Date ✕
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Date Picker & Mode Controls Row */}
-        <div style={{ display: 'flex', gap: '14px', alignItems: 'center', flexWrap: 'wrap', background: '#fff', padding: '14px 18px', borderRadius: '8px', border: '1px solid var(--slate-200)' }}>
-          {/* Native HTML Date Picker */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <label style={{ margin: 0, fontWeight: 700, fontSize: '12.5px', color: 'var(--navy-900)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Icon name="calendar" size={15} /> Select Date:
-            </label>
-            <input
-              type="date"
-              value={calendarDate}
-              onChange={e => {
-                setCalendarDate(e.target.value);
-                if (e.target.value) setApplyDateToTable(true);
-              }}
-              style={{
-                padding: '7px 12px',
-                borderRadius: '6px',
-                border: '1.5px solid var(--cyan-600)',
-                fontSize: '13px',
-                fontWeight: 600,
-                color: 'var(--navy-900)',
-                background: '#f8fafc',
-                cursor: 'pointer'
-              }}
-            />
-          </div>
-
-          {/* Date Matching Scope */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '12px', color: 'var(--slate-600)', fontWeight: 600 }}>Filter By:</span>
-            <select
-              value={dateMode}
-              onChange={e => setDateMode(e.target.value)}
-              style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--slate-300)', fontSize: '12.5px', fontWeight: 600 }}
-            >
-              <option value="any">Any Activity on this Date</option>
-              <option value="eval">Evaluations Conducted on this Date</option>
-              <option value="reg">Registrations on this Date</option>
-            </select>
-          </div>
-
-          {/* Toggle sync with table */}
-          <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px', color: 'var(--slate-700)', margin: 0 }}>
-            <input
-              type="checkbox"
-              checked={applyDateToTable}
-              onChange={e => setApplyDateToTable(e.target.checked)}
-            />
-            <span>Filter student table below by this date</span>
-          </label>
-        </div>
-
-        {/* Date Result Summary & Instant Download Buttons */}
-        {calendarDate && (
-          <div style={{
-            marginTop: '16px',
-            paddingTop: '16px',
-            borderTop: '1px solid #bae6fd',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '12px'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <span className="badge badge-info" style={{ fontSize: '12.5px', padding: '5px 12px', fontWeight: 700 }}>
-                📅 Date: {fmtDate(calendarDate)}
-              </span>
-              <strong style={{ fontSize: '13px', color: dateMatchedApps.length > 0 ? 'var(--navy-900)' : 'var(--danger)' }}>
-                {dateMatchedApps.length} student record{dateMatchedApps.length === 1 ? '' : 's'} found
-              </strong>
-              {dateMatchedApps.length === 0 && (
-                <span style={{ fontSize: '12px', color: 'var(--slate-500)' }}>
-                  (No evaluations or activity recorded on {calendarDate}. Try another date above.)
-                </span>
-              )}
-            </div>
-
-            <div style={{ display: 'flex', gap: '10px' }}>
-              <button
-                className="btn btn-primary"
-                onClick={handleDownloadDateReportPDF}
-                disabled={dateMatchedApps.length === 0}
-                style={{ padding: '8px 16px', fontWeight: 700 }}
-              >
-                <Icon name="printer" size={14} /> Download Date Report (Print / PDF)
-              </button>
-              <button
-                className="btn btn-secondary"
-                onClick={handleDownloadDateReportExcel}
-                disabled={dateMatchedApps.length === 0}
-                style={{ padding: '8px 16px', fontWeight: 700 }}
-              >
-                <Icon name="download" size={14} /> Export Date Report (.xlsx)
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* ── Global One-Click Download Cards (3 cards grid) ── */}
-      <div className="reports-cards-grid">
-        {/* Card 1: All Student Evaluations */}
-        <div className="card" style={{ padding: '22px', border: '1.5px solid var(--cyan-200)', background: 'linear-gradient(180deg, #f0fdfa 0%, #fff 100%)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-            <span style={{ background: 'var(--cyan-700)', color: '#fff', padding: '4px 8px', borderRadius: '6px', display: 'flex', alignItems: 'center' }}>
-              <Icon name="evaluations" size={16} />
-            </span>
-            <h3 style={{ fontSize: '15.5px', margin: 0, color: 'var(--navy-900)' }}>Download All Student Evaluations</h3>
-          </div>
-          <p style={{ fontSize: '12.5px', color: 'var(--slate-600)', marginBottom: '16px', minHeight: '38px' }}>
-            Compile every evaluated student&apos;s scores, criteria marks breakdown, and evaluator notes into one unified report.
-          </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <button className="btn btn-primary btn-block" onClick={handleDownloadAllEvaluationsPDF}>
-              <Icon name="printer" size={14} /> Download All Reports (Print / PDF)
+            <button type="button" style={choice(scope === 'day')} onClick={() => setScope('day')}>
+              <b>One day</b><div style={muted}>Everything on a particular date</div>
             </button>
-            <button className="btn btn-secondary btn-block" onClick={handleDownloadAllEvaluationsExcel}>
-              <Icon name="download" size={14} /> Export All Evaluations (.xlsx)
+            <button type="button" style={choice(scope === 'month')} onClick={() => setScope('month')}>
+              <b>One month</b><div style={muted}>Only a particular month</div>
+            </button>
+            <button type="button" style={choice(scope === 'startup')} onClick={() => setScope('startup')}>
+              <b>One founder</b><div style={muted}>A single evaluated founder</div>
             </button>
           </div>
-        </div>
 
-        {/* Card 2: Master Dataset Excel Export */}
-        <div className="card" style={{ padding: '22px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-            <span style={{ background: 'var(--navy-800)', color: '#fff', padding: '4px 8px', borderRadius: '6px', display: 'flex', alignItems: 'center' }}>
-              <Icon name="applications" size={16} />
-            </span>
-            <h3 style={{ fontSize: '15.5px', margin: 0, color: 'var(--navy-900)' }}>Full Applications Master Dataset</h3>
-          </div>
-          <p style={{ fontSize: '12.5px', color: 'var(--slate-600)', marginBottom: '16px', minHeight: '38px' }}>
-            Export all {applications.length} applications with Grant ID, phone, idea name, stage, and full funding metadata.
-          </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <button className="btn btn-secondary btn-block" onClick={() => exportApplicationsExcel(applications)}>
-              <Icon name="download" size={14} /> Export Master Dataset (.xlsx)
-            </button>
-            <button className="btn btn-ghost btn-block" onClick={() => applications.length && printStudentReport(applications[0])} title="Print standard application profile">
-              <Icon name="file" size={14} /> Print Sample Student Profile
-            </button>
-          </div>
-        </div>
-
-        {/* Card 3: Sanctioned Grants Export */}
-        <div className="card" style={{ padding: '22px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-            <span style={{ background: 'var(--success)', color: '#fff', padding: '4px 8px', borderRadius: '6px', display: 'flex', alignItems: 'center' }}>
-              <Icon name="grants" size={16} />
-            </span>
-            <h3 style={{ fontSize: '15.5px', margin: 0, color: 'var(--navy-900)' }}>Sanctioned Grants &amp; Disbursals</h3>
-          </div>
-          <p style={{ fontSize: '12.5px', color: 'var(--slate-600)', marginBottom: '16px', minHeight: '38px' }}>
-            Export sanctioned grant recipients with sanction letter numbers and 3-phase fund disbursement schedules.
-          </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <button
-              className="btn btn-accent btn-block"
-              onClick={() => exportApplicationsExcel(applications.filter(a => a.grant && a.grant.approvedAmount > 0), 'ced-sanctioned-grants.xlsx')}
-            >
-              <Icon name="download" size={14} /> Export Grants Report (.xlsx)
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* ── Choosable Student Reports Section ── */}
-      <div className="table-card">
-        {/* Section Header */}
-        <div style={{ padding: '20px 22px 14px 22px', borderBottom: '1px solid var(--slate-200)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
-            <div>
-              <h3 style={{ fontSize: '17px', margin: '0 0 4px 0', color: 'var(--navy-900)' }}>
-                Choosable Student Evaluation Reports &amp; Dossiers
-              </h3>
-              <div style={{ fontSize: '12.5px', color: 'var(--slate-500)' }}>
-                Select individual or multiple students using the checkboxes to generate and download customized evaluation reports.
-              </div>
-            </div>
-
-            {/* Quick Filter Tabs */}
-            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-              {[
-                { id: 'all', label: `All (${applications.length})` },
-                { id: 'evaluated', label: `Evaluated (${metrics.totalEvaluated})` },
-                { id: 'multi_attempt', label: `Multi-Attempt (${metrics.multiAttemptCount})` },
-                { id: 'selected', label: `Selected (${metrics.selected})` },
-                { id: 'r1_done', label: `Round 1 (${metrics.r1Done})` },
-                { id: 'r2_done', label: `Round 2 (${metrics.r2Done})` }
-              ].map(tab => (
-                <button
-                  key={tab.id}
-                  onClick={() => setFilter(tab.id)}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: '6px',
-                    border: filter === tab.id ? '1px solid var(--navy-900)' : '1px solid var(--slate-200)',
-                    background: filter === tab.id ? 'var(--navy-900)' : '#fff',
-                    color: filter === tab.id ? '#fff' : 'var(--slate-700)',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                >
-                  {tab.label}
-                </button>
+          {scope === 'day' && (
+            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center', marginTop: '12px' }}>
+              <input type="date" value={day} onChange={e => setDay(e.target.value)}
+                style={{ padding: '8px 12px', borderRadius: '8px', border: '1.5px solid var(--slate-300)', fontSize: '13.5px' }} />
+              <select value={monthBasis} onChange={e => setMonthBasis(e.target.value)}
+                style={{ padding: '8px 12px', borderRadius: '8px', border: '1.5px solid var(--slate-300)', fontSize: '13px' }}>
+                <option value="any">Any activity that day</option>
+                <option value="reg">Registered that day</option>
+                <option value="eval">Pitched / evaluated that day</option>
+              </select>
+              <button type="button" className="btn btn-secondary btn-xs" onClick={() => setDay(todayISO())}>Today</button>
+              {availableDays.slice(0, 5).map(d => (
+                <button key={d} type="button" className="btn btn-secondary btn-xs" onClick={() => setDay(d)}
+                  style={{ fontWeight: day === d ? 800 : 600 }}>{fmtDate(d)}</button>
               ))}
             </div>
-          </div>
+          )}
 
-          {/* Search, Batch Dropdown & Active Date Filter Notice */}
-          <div style={{ display: 'flex', gap: '12px', alignItems: 'center', marginTop: '16px', flexWrap: 'wrap', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', flex: 1 }}>
-              <div className="topbar-search" style={{ maxWidth: '380px', flex: 1 }}>
-                <Icon name="search" size={15} />
-                <input
-                  type="text"
-                  placeholder="Search by Grant ID, student name, college, roll number..."
-                  value={search}
-                  onChange={e => setSearch(e.target.value)}
-                />
-              </div>
-
-              {batches.length > 0 && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: 600 }}>Batch:</span>
-                  <select
-                    value={batchFilter}
-                    onChange={e => setBatchFilter(e.target.value)}
-                    style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--slate-300)', fontSize: '12.5px' }}
-                  >
-                    <option value="all">All Batches</option>
-                    {batches.map(b => <option key={b} value={b}>{b}</option>)}
-                  </select>
-                </div>
-              )}
+          {scope === 'month' && (
+            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center', marginTop: '12px' }}>
+              <input type="month" value={month} onChange={e => setMonth(e.target.value)}
+                style={{ padding: '8px 12px', borderRadius: '8px', border: '1.5px solid var(--slate-300)', fontSize: '13.5px' }} />
+              <select value={monthBasis} onChange={e => setMonthBasis(e.target.value)}
+                style={{ padding: '8px 12px', borderRadius: '8px', border: '1.5px solid var(--slate-300)', fontSize: '13px' }}>
+                <option value="any">Any activity in the month</option>
+                <option value="reg">Registered in the month</option>
+                <option value="eval">Evaluated in the month</option>
+              </select>
+              {availableMonths.slice(0, 6).map(m => (
+                <button key={m} type="button" className="btn btn-secondary btn-xs" onClick={() => setMonth(m)}
+                  style={{ fontWeight: month === m ? 800 : 600 }}>{m}</button>
+              ))}
             </div>
+          )}
 
-            {applyDateToTable && calendarDate && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#eff6ff', padding: '6px 12px', borderRadius: '6px', border: '1px solid #bfdbfe' }}>
-                <span style={{ fontSize: '12px', color: 'var(--cyan-700)', fontWeight: 700 }}>
-                  📅 Showing date: {fmtDate(calendarDate)}
-                </span>
-                <button
-                  onClick={() => setApplyDateToTable(false)}
-                  style={{ border: 'none', background: 'transparent', color: 'var(--slate-500)', cursor: 'pointer', padding: 0, fontWeight: 700 }}
-                  title="Remove date filter from table"
-                >
-                  ✕
-                </button>
+          {scope === 'startup' && (
+            <div style={{ marginTop: '12px' }}>
+              <input type="text" placeholder="Search by founder name, phone or Grant ID…" value={startupQuery}
+                onChange={e => setStartupQuery(e.target.value)}
+                style={{ width: '100%', maxWidth: '420px', padding: '9px 12px', borderRadius: '8px', border: '1.5px solid var(--slate-300)', fontSize: '13.5px' }} />
+              <div style={{ maxHeight: '190px', overflowY: 'auto', marginTop: '8px', border: '1px solid var(--slate-200)', borderRadius: '8px', maxWidth: '520px' }}>
+                {startupMatches.length === 0 && <div style={{ padding: '12px', color: 'var(--slate-500)', fontSize: '13px' }}>No founder found.</div>}
+                {startupMatches.map(a => {
+                  const ok = isEvaluated(a);
+                  const active = startupId === a.applicationId;
+                  return (
+                    <div key={a.applicationId}
+                      onClick={() => ok && setStartupId(a.applicationId)}
+                      title={ok ? '' : 'Not evaluated yet — no report available'}
+                      style={{ padding: '8px 12px', cursor: ok ? 'pointer' : 'not-allowed', fontSize: '13px', borderBottom: '1px solid var(--slate-100)',
+                        opacity: ok ? 1 : 0.45, background: active ? 'var(--cyan-50, #ecfeff)' : '#fff', fontWeight: active ? 700 : 500 }}>
+                      {a.applicantName} <span style={{ color: 'var(--slate-500)' }}>· {a.applicationId}{ok ? '' : ' · not evaluated yet'}</span>
+                    </div>
+                  );
+                })}
               </div>
-            )}
+            </div>
+          )}
+        </div>
+
+        {/* Step 2 */}
+        <div style={{ marginBottom: '22px' }}>
+          <h3 style={stepTitle}>2. Evaluated by</h3>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button type="button" style={chip(evaluator === 'all')} onClick={() => setEvaluator('all')}>Everyone</button>
+            {EVALUATORS.map(e => (
+              <button key={e.name} type="button" style={chip(evaluator === e.name)} onClick={() => setEvaluator(e.name)}>
+                {e.name} <span style={{ ...muted, fontWeight: 600 }}>· Round {e.round}</span>
+              </button>
+            ))}
+          </div>
+          <h3 style={{ ...stepTitle, marginTop: '16px' }}>Funding</h3>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            {[['all', 'Funded + Not funded'], ['funded', 'Funded only'], ['not_funded', 'Not funded only']].map(([k, label]) => (
+              <button key={k} type="button" style={chip(funding === k)} onClick={() => setFunding(k)}>{label}</button>
+            ))}
           </div>
         </div>
 
-        {/* ── Selection Action Bar (Appears when 1 or more students are chosen) ── */}
-        {selectedIds.size > 0 && (
-          <div style={{
-            background: 'linear-gradient(90deg, #F0FDF4 0%, #ECFDF5 100%)',
-            borderBottom: '1.5px solid #86efac',
-            padding: '12px 22px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '12px'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <span className="badge badge-success" style={{ fontSize: '12.5px', padding: '4px 10px', fontWeight: 700 }}>
-                {selectedIds.size} Student{selectedIds.size === 1 ? '' : 's'} Chosen
-              </span>
-              <span style={{ fontSize: '12.5px', color: '#166534', fontWeight: 600 }}>
-                Ready to compile and convert into one combined report.
-              </span>
-            </div>
+        {/* Step 3 */}
+        <div style={{ marginBottom: '22px' }}>
+          <h3 style={stepTitle}>3. How much detail?</h3>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            <button type="button" style={choice(level === 'summary')} onClick={() => setLevel('summary')}>
+              <b>Main / Summary</b><div style={muted}>One line per founder, funded and not funded listed separately, with the graph</div>
+            </button>
+            <button type="button" style={choice(level === 'onepage')} onClick={() => setLevel('onepage')}>
+              <b>One page per founder</b><div style={muted}>A single A4 page with all attempts, marks and graph (PDF)</div>
+            </button>
+            <button type="button" style={choice(level === 'detailed')} onClick={() => setLevel('detailed')}>
+              <b>Detailed</b><div style={muted}>Every criterion mark for every attempt, remarks, evaluator</div>
+            </button>
+          </div>
+        </div>
 
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <button className="btn btn-primary btn-sm" onClick={handleDownloadSelectedPDF}>
-                <Icon name="printer" size={13} /> Download Chosen ({selectedIds.size}) as One Report (PDF / Print)
-              </button>
-              <button className="btn btn-secondary btn-sm" onClick={handleDownloadSelectedExcel}>
-                <Icon name="download" size={13} /> Export Chosen ({selectedIds.size}) to Excel (.xlsx)
-              </button>
-              <button className="btn btn-ghost btn-sm" onClick={handleClearSelection} style={{ color: 'var(--slate-600)' }}>
-                Clear Selection
-              </button>
+        {/* Step 4 */}
+        <div>
+          <h3 style={stepTitle}>4. Download</h3>
+          <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <button type="button" className="btn btn-primary" onClick={downloadExcel} disabled={!selectedApps.length}><Icon name="download" /> Download Excel</button>
+            <button type="button" className="btn btn-secondary" onClick={downloadPdf} disabled={!selectedApps.length}><Icon name="reports" /> Download PDF</button>
+            <button type="button" className="btn btn-secondary" onClick={saveToDrive} disabled={!selectedApps.length || savingDrive}>
+              <Icon name="upload" /> {savingDrive ? 'Saving…' : 'Save Excel to Drive'}
+            </button>
+            <span style={{ fontSize: '13px', color: 'var(--slate-600)' }}>
+              <b>{selectedApps.length}</b> evaluated founder{selectedApps.length === 1 ? '' : 's'} · {scopeLabel} · {LEVELS[level]}
+            </span>
+          </div>
+          {skipped > 0 && (
+            <div style={{ ...muted, marginTop: '8px' }}>
+              {skipped} startup{skipped === 1 ? '' : 's'} in this selection {skipped === 1 ? 'is' : 'are'} not evaluated yet and {skipped === 1 ? 'is' : 'are'} left out of the report.
             </div>
+          )}
+          <div style={{ ...muted, marginTop: '6px' }}>
+            {isDriveUrl(driveUrl)
+              ? <>Drive saves go to the <a href={DRIVE_FOLDER_URL} target="_blank" rel="noopener noreferrer">CED shared folder</a>.</>
+              : <>Drive is not connected. <a href="#" onClick={(e) => { e.preventDefault(); navigate('settings'); }}>Set it up in Settings</a>.</>}
+          </div>
+        </div>
+      </div>
+
+      {/* Graph */}
+      <div className="card" style={{ marginTop: '18px', padding: '18px 22px' }}>
+        <h3 style={{ margin: '0 0 2px', fontSize: '15px', color: 'var(--navy-900)' }}>Marks by attempt</h3>
+        <div style={{ ...muted, marginBottom: '10px' }}>
+          Average marks (out of 10) for each attempt — Round 1 and Round 2 on the same graph · {graphApps.length} startup{graphApps.length === 1 ? '' : 's'} with 2 or more marks · {scopeLabel}
+        </div>
+        {graphApps.length ? (
+          <AttemptsChart series={series} />
+        ) : (
+          <div style={{ padding: '28px', textAlign: 'center', color: 'var(--slate-500)', background: 'var(--slate-50)', borderRadius: '8px' }}>
+            No graph — every startup in this selection has only one mark so far. A graph appears once a startup has 2 or more marks.
           </div>
         )}
+      </div>
 
-        {/* ── Table of Students ── */}
-        <div className="tbl-scroll" style={{ maxHeight: '550px', overflowY: 'auto' }}>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th style={{ width: '42px', textAlign: 'center' }}>
-                  <input
-                    type="checkbox"
-                    checked={isAllVisibleSelected}
-                    onChange={handleToggleSelectAllVisible}
-                    title="Select / Deselect all visible students"
-                    style={{ cursor: 'pointer' }}
-                  />
-                </th>
-                <th style={{ width: '120px' }}>Grant ID</th>
-                <th>Student &amp; College</th>
-                <th>Project / Idea</th>
-                <th style={{ width: '130px', textAlign: 'center' }}>Round 1 Score &amp; Attempts</th>
-                <th style={{ width: '130px', textAlign: 'center' }}>Round 2 Score &amp; Attempts</th>
-                <th style={{ width: '110px' }}>Stage</th>
-                <th style={{ width: '160px', textAlign: 'right' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredApps.length === 0 ? (
-                <tr>
-                  <td colSpan={8} style={{ padding: '36px', textAlign: 'center', color: 'var(--slate-400)' }}>
-                    No students match the current search, date, or evaluation filters.
-                  </td>
-                </tr>
-              ) : (
-                filteredApps.map(app => {
-                  const isChecked = selectedIds.has(app.applicationId);
-                  const r1 = getR1(app);
-                  const r2 = getR2(app);
-                  const collegeName = cleanCollegeName(app.college || '');
-
-                  return (
-                    <tr
-                      key={app.applicationId}
-                      style={{ background: isChecked ? '#f0fdf4' : 'transparent' }}
-                    >
-                      {/* Checkbox */}
-                      <td style={{ textAlign: 'center' }}>
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => handleToggleSelect(app.applicationId)}
-                          style={{ cursor: 'pointer' }}
-                        />
-                      </td>
-
-                      {/* Grant ID */}
-                      <td className="cell-id">
-                        <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--cyan-700)' }}>
-                          {app.applicationId}
-                        </span>
-                        {app.batch && (
-                          <div style={{ fontSize: '10.5px', color: 'var(--slate-400)' }}>{app.batch}</div>
-                        )}
-                      </td>
-
-                      {/* Student Info */}
-                      <td>
-                        <div style={{ fontWeight: 700, color: 'var(--navy-900)' }}>{app.applicantName}</div>
-                        <div style={{ fontSize: '11.5px', color: 'var(--slate-600)' }}>{collegeName || '—'}</div>
-                        {(app.rollNumber || app.department) && (
-                          <div style={{ fontSize: '10.5px', color: 'var(--slate-400)' }}>
-                            {app.department} {app.rollNumber ? `(${app.rollNumber})` : ''}
-                          </div>
-                        )}
-                      </td>
-
-                      {/* Idea / Project */}
-                      <td>
-                        <div style={{ fontWeight: 600 }}>{app.ideaName || '—'}</div>
-                        <div style={{ fontSize: '11px', color: 'var(--cyan-700)' }}>{app.sector || 'General'}</div>
-                      </td>
-
-                      {/* Round 1 Score & Attempts */}
-                      <td style={{ textAlign: 'center' }}>
-                        {r1.score !== undefined ? (
-                          <div>
-                            <span
-                              style={{
-                                display: 'inline-block',
-                                padding: '2px 8px',
-                                borderRadius: '12px',
-                                fontSize: '12px',
-                                fontWeight: 800,
-                                background: r1.score >= 7 ? '#dcfce7' : r1.score >= 4 ? '#fef3c7' : '#fee2e2',
-                                color: r1.score >= 7 ? '#15803d' : r1.score >= 4 ? '#b45309' : '#b91c1c'
-                              }}
-                            >
-                              {r1.score} / 10
-                            </span>
-                            <div style={{
-                              fontSize: '10px',
-                              fontWeight: 700,
-                              color: r1.attemptCount > 1 ? '#0369a1' : 'var(--slate-500)',
-                              marginTop: '2px'
-                            }}>
-                              {r1.attemptCount} {r1.attemptCount === 1 ? 'Attempt' : 'Attempts'}
-                            </div>
-                            {r1.attemptCount > 1 && (
-                              <div style={{ fontSize: '9px', color: 'var(--slate-500)', marginTop: '1px' }}>
-                                {r1.attempts.map(att => `Att #${att.attemptNumber}: ${att.scoreOutOf10}`).join(' → ')}
-                              </div>
-                            )}
-                            <div style={{ fontSize: '9.5px', textTransform: 'uppercase', fontWeight: 700, color: 'var(--slate-400)', marginTop: '2px' }}>
-                              {r1.status}
-                            </div>
-                            {r1.date && (
-                              <div style={{ fontSize: '9px', color: 'var(--slate-400)' }}>{fmtDate(r1.date)}</div>
-                            )}
-                          </div>
-                        ) : (
-                          <span style={{ fontSize: '11px', color: 'var(--slate-400)' }}>0 Attempts</span>
-                        )}
-                      </td>
-
-                      {/* Round 2 Score & Attempts */}
-                      <td style={{ textAlign: 'center' }}>
-                        {r2.score !== undefined ? (
-                          <div>
-                            <span
-                              style={{
-                                display: 'inline-block',
-                                padding: '2px 8px',
-                                borderRadius: '12px',
-                                fontSize: '12px',
-                                fontWeight: 800,
-                                background: r2.score >= 7 ? '#dcfce7' : r2.score >= 4 ? '#fef3c7' : '#fee2e2',
-                                color: r2.score >= 7 ? '#15803d' : r2.score >= 4 ? '#b45309' : '#b91c1c'
-                              }}
-                            >
-                              {r2.score} / 10
-                            </span>
-                            <div style={{
-                              fontSize: '10px',
-                              fontWeight: 700,
-                              color: r2.attemptCount > 1 ? '#6d28d9' : 'var(--slate-500)',
-                              marginTop: '2px'
-                            }}>
-                              {r2.attemptCount} {r2.attemptCount === 1 ? 'Attempt' : 'Attempts'}
-                            </div>
-                            {r2.attemptCount > 1 && (
-                              <div style={{ fontSize: '9px', color: 'var(--slate-500)', marginTop: '1px' }}>
-                                {r2.attempts.map(att => `Att #${att.attemptNumber}: ${att.scoreOutOf10}`).join(' → ')}
-                              </div>
-                            )}
-                            <div style={{ fontSize: '9.5px', textTransform: 'uppercase', fontWeight: 700, color: 'var(--slate-400)', marginTop: '2px' }}>
-                              {r2.status}
-                            </div>
-                            {r2.date && (
-                              <div style={{ fontSize: '9px', color: 'var(--slate-400)' }}>{fmtDate(r2.date)}</div>
-                            )}
-                          </div>
-                        ) : (
-                          <span style={{ fontSize: '11.5px', color: 'var(--slate-400)' }}>0 Attempts</span>
-                        )}
-                      </td>
-
-                      {/* Stage */}
-                      <td>
-                        <span className="badge badge-info" style={{ fontSize: '11px' }}>
-                          {stageLabel(app.stage)}
-                        </span>
-                      </td>
-
-                      {/* Row Actions */}
-                      <td style={{ textAlign: 'right' }}>
-                        <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                          <button
-                            className="btn btn-secondary btn-xs"
-                            onClick={() => handleDownloadSinglePDF(app)}
-                            title="Download single student evaluation dossier (Print / PDF)"
-                          >
-                            <Icon name="printer" size={12} /> PDF
-                          </button>
-                          <button
-                            className="btn btn-secondary btn-xs"
-                            onClick={() => handleDownloadSingleExcel(app)}
-                            title="Export this student evaluation to Excel"
-                          >
-                            <Icon name="download" size={12} /> Excel
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+      {/* Who evaluated */}
+      <div className="card" style={{ marginTop: '18px', padding: '18px 22px' }}>
+        <h3 style={{ margin: '0 0 12px', fontSize: '15px', color: 'var(--navy-900)' }}>By evaluator</h3>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+          {byEvaluator.map(e => (
+            <button key={e.name} type="button" onClick={() => setEvaluator(evaluator === e.name ? 'all' : e.name)}
+              style={{ ...choice(evaluator === e.name), flex: 'unset' }}>
+              <b>{e.name}</b> <span style={muted}>· Round {e.round}</span>
+              <div style={{ display: 'flex', gap: '18px', marginTop: '8px', fontSize: '13px' }}>
+                <div><div style={{ fontSize: '18px', fontWeight: 800 }}>{e.startups}</div><div style={muted}>founders</div></div>
+                <div><div style={{ fontSize: '18px', fontWeight: 800 }}>{e.attempts}</div><div style={muted}>attempts</div></div>
+                <div><div style={{ fontSize: '18px', fontWeight: 800 }}>{e.avg ?? '—'}</div><div style={muted}>avg /10</div></div>
+              </div>
+            </button>
+          ))}
         </div>
+      </div>
 
-        {/* Table Footer info */}
-        <div style={{ padding: '12px 20px', borderTop: '1px solid var(--slate-200)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', color: 'var(--slate-500)' }}>
-          <div>
-            Showing <strong>{filteredApps.length}</strong> of <strong>{applications.length}</strong> students
-          </div>
-          <div>
-            {selectedIds.size > 0 && (
-              <span>
-                <strong>{selectedIds.size}</strong> chosen &middot;{' '}
-                <button
-                  onClick={handleClearSelection}
-                  style={{ border: 'none', background: 'transparent', color: 'var(--cyan-700)', cursor: 'pointer', padding: 0, textDecoration: 'underline' }}
-                >
-                  Clear all
-                </button>
-              </span>
-            )}
-          </div>
-        </div>
+      {/* Preview, split by funding */}
+      {funding !== 'not_funded' && previewTable('Funded', fundedApps, 'var(--success)')}
+      {funding !== 'funded' && previewTable('Not funded', notFundedApps, 'var(--slate-400)')}
+
+      <div style={{ marginTop: '18px' }}>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowLog(v => !v)}>
+          {showLog ? 'Hide' : 'Show'} evaluation activity log
+        </button>
+        {showLog && <div style={{ marginTop: '12px' }}><EvaluationLog applications={applications} /></div>}
       </div>
     </div>
   );

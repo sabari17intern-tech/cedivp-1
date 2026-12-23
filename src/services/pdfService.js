@@ -1,5 +1,7 @@
 import { fmtDate, stageLabel } from './utils.js';
 import { getRoundAttempts } from './dbStore.js';
+import { isFunded, displayIdea, attemptSeries, hasAttemptGraph, attemptTimeline } from './reportUtils.js';
+import { attemptsChartSvg, timelineChartSvg } from './chartSvg.js';
 
 // Escape HTML special characters to prevent XSS in print output
 function escHtml(s) {
@@ -12,7 +14,7 @@ function escHtml(s) {
 export function printStudentReport(app) {
   if (!app) return;
   const printWindow = window.open('', '_blank');
-  if (!printWindow) return;
+  if (!printWindow) return false;
 
   const r1 = app.rounds?.r1;
   const r2 = app.rounds?.r2;
@@ -70,12 +72,11 @@ export function printStudentReport(app) {
 
       <div class="section-header">Idea &amp; Project Summary</div>
       <table>
-        <tr><td style="width: 200px; font-weight: bold;">Idea / Startup Name</td><td>${escHtml(app.ideaName || '—')}</td></tr>
+        <tr><td style="width: 200px; font-weight: bold;">Idea / Startup Name</td><td>${escHtml(displayIdea(app) || '—')}</td></tr>
         <tr><td style="font-weight: bold;">Sector / Domain</td><td>${escHtml(app.sector || '—')}</td></tr>
         <tr><td style="font-weight: bold;">Problem Statement</td><td>${escHtml(app.problemStatement || '—')}</td></tr>
         <tr><td style="font-weight: bold;">Proposed Solution</td><td>${escHtml(app.proposedSolution || '—')}</td></tr>
-        <tr><td style="font-weight: bold;">Funding Requested</td><td>&#x20B9;${(app.fundingRequested || 0).toLocaleString('en-IN')}</td></tr>
-        <tr><td style="font-weight: bold;">Sanctioned Grant</td><td>&#x20B9;${(app.grant ? app.grant.approvedAmount : 0).toLocaleString('en-IN')}</td></tr>
+        <tr><td style="font-weight: bold;">Funding</td><td>${isFunded(app) ? 'Funded' : 'Not funded'}</td></tr>
       </table>
 
       <!-- CED Evaluation & Rounds Attempt Tracking Section -->
@@ -463,7 +464,7 @@ export function printStudentEvaluationReport(apps, reportTitle = 'Student Evalua
                     <div style="font-size: 11px; color: #64748b;">${escHtml(a.college || '—')}</div>
                   </td>
                   <td>
-                    <div style="font-weight: 600;">${escHtml(a.ideaName || '—')}</div>
+                    <div style="font-weight: 600;">${escHtml(displayIdea(a) || '—')}</div>
                     <div style="font-size: 11px; color: #64748b;">${escHtml(a.sector || 'General')}</div>
                   </td>
                   <td style="text-align: center;">
@@ -526,7 +527,7 @@ export function printStudentEvaluationReport(apps, reportTitle = 'Student Evalua
         const r2Date = r2Latest?.date || r2?.date || '—';
         const r2Remarks = r2Latest?.remarks || r2?.remarks || 'No detailed remarks provided.';
 
-        const grantAmt = a.grant?.approvedAmount || 0;
+        const funded = isFunded(a);
 
         return `
           <div class="student-dossier">
@@ -547,8 +548,8 @@ export function printStudentEvaluationReport(apps, reportTitle = 'Student Evalua
               <div class="profile-item"><div class="profile-lbl">Department &amp; Year</div><div class="profile-val">${escHtml(a.department || '—')} &middot; ${escHtml(a.year || '—')}</div></div>
               <div class="profile-item"><div class="profile-lbl">Roll Number</div><div class="profile-val" style="font-family: monospace;">${escHtml(a.rollNumber || '—')}</div></div>
               <div class="profile-item"><div class="profile-lbl">Contact Details</div><div class="profile-val">${escHtml(a.phone)} &middot; ${escHtml(a.email || '—')}</div></div>
-              <div class="profile-item"><div class="profile-lbl">Project / Startup Name</div><div class="profile-val" style="color: #0B6E8A;">${escHtml(a.ideaName || '—')}</div></div>
-              <div class="profile-item"><div class="profile-lbl">Domain &amp; Requested Funding</div><div class="profile-val">${escHtml(a.sector || 'General')} &middot; &#x20B9;${(a.fundingRequested || 0).toLocaleString('en-IN')}</div></div>
+              <div class="profile-item"><div class="profile-lbl">Project / Startup Name</div><div class="profile-val" style="color: #0B6E8A;">${escHtml(displayIdea(a) || '—')}</div></div>
+              <div class="profile-item"><div class="profile-lbl">Domain &amp; Funding</div><div class="profile-val">${escHtml(a.sector || 'General')} &middot; ${isFunded(a) ? 'Funded' : 'Not funded'}</div></div>
             </div>
 
             ${a.problemStatement ? `
@@ -709,15 +710,10 @@ export function printStudentEvaluationReport(apps, reportTitle = 'Student Evalua
               </div>
             </div>
 
-            ${grantAmt > 0 ? `
-              <div style="background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 6px; padding: 10px 14px; margin-top: 10px; display: flex; justify-content: space-between; align-items: center;">
-                <div>
-                  <strong style="color: #166534; font-size: 12.5px;">✓ Sanctioned Grant Release Approved:</strong>
-                  <span style="color: #14532d; margin-left: 6px;">Letter No: <strong>${escHtml(a.grant?.sanctionLetterNo || 'CED/IVP/SANCTION')}</strong></span>
-                </div>
-                <div style="font-size: 15px; font-weight: 800; color: #166534;">
-                  &#x20B9;${grantAmt.toLocaleString('en-IN')}
-                </div>
+            ${funded ? `
+              <div style="background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 6px; padding: 10px 14px; margin-top: 10px;">
+                <strong style="color: #166534; font-size: 12.5px;">✓ Funded</strong>
+                ${a.grant?.approvalDate ? `<span style="color: #14532d; margin-left: 6px;">Approved on: <strong>${escHtml(a.grant.approvalDate)}</strong></span>` : ''}
               </div>
             ` : ''}
 
@@ -751,5 +747,145 @@ export function printStudentEvaluationReport(apps, reportTitle = 'Student Evalua
   printWindow.document.open();
   printWindow.document.write(html);
   printWindow.document.close();
+  return true;
+}
+
+// Compact one-table "main" report: one row per startup, suitable for printing / Save as PDF.
+export function printSummaryReport(apps, reportTitle = 'Summary Report', { evaluator = 'all' } = {}) {
+  if (!apps || !apps.length) return false;
+  const win = window.open('', '_blank');
+  if (!win) return false;
+
+  const byEval = (att) => evaluator === 'all' || String(att.by || '').toLowerCase().startsWith(evaluator.toLowerCase());
+  const roundCell = (round) => {
+    const att = getRoundAttempts(round).filter(byEval);
+    if (!att.length) return '—';
+    return att.map((x, i) => `A${x.attemptNumber || i + 1}: ${x.scoreOutOf10 ?? '–'}/10 ${x.outcome || ''}`.trim()).map(escHtml).join('<br>');
+  };
+  const today = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  const selected = apps.filter(a => a.status === 'selected' || a.rounds?.r1?.status === 'selected' || a.rounds?.r2?.status === 'selected').length;
+  const funded = apps.filter(isFunded);
+  const notFunded = apps.filter(a => !isFunded(a));
+  const graphApps = apps.filter(hasAttemptGraph);
+  const chart = graphApps.length ? attemptsChartSvg(attemptSeries(graphApps, evaluator)) : '';
+
+  const rowsFor = (list) => list.map((a, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td>${escHtml(a.applicationId)}</td>
+      <td><b>${escHtml(a.applicantName)}</b><br><span class="mut">${escHtml(a.phone)}</span></td>
+      <td>${escHtml(displayIdea(a))}<br><span class="mut">${escHtml(a.college)}</span></td>
+      <td>${escHtml(stageLabel(a.stage))}</td>
+      <td>${roundCell(a.rounds?.r1)}</td>
+      <td>${roundCell(a.rounds?.r2)}</td>
+      <td>${escHtml(String(a.status || '').toUpperCase())}</td>
+    </tr>`).join('') || '<tr><td colspan="8" class="mut">None</td></tr>';
+  const table = (title, list) => `<h2>${escHtml(title)} (${list.length})</h2>
+    <table><thead><tr><th>#</th><th>Grant ID</th><th>Founder</th><th>Startup / College</th><th>Stage</th><th>Round 1 (by attempt)</th><th>Round 2 (by attempt)</th><th>Status</th></tr></thead>
+    <tbody>${rowsFor(list)}</tbody></table>`;
+
+  win.document.open();
+  win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8" />
+    <title>${escHtml(reportTitle)} - CED Anna University</title>
+    <style>
+      body { font-family: "Segoe UI", Arial, sans-serif; margin: 22px 26px; color: #0f172a; font-size: 11.5px; }
+      .head { border-bottom: 2.5px solid #0A2240; padding-bottom: 10px; margin-bottom: 14px; }
+      .org { font-size: 16px; font-weight: 800; color: #0A2240; text-transform: uppercase; }
+      h1 { font-size: 15px; margin: 6px 0 2px; } h2 { font-size: 13px; color: #0A2240; margin: 16px 0 6px; } .mut { color: #64748b; font-size: 10.5px; }
+      .kpis { display: flex; gap: 10px; margin-bottom: 12px; }
+      .kpi { border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 6px; padding: 8px 12px; }
+      .kpi b { display: block; font-size: 15px; }
+      .chart { max-width: 640px; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px; margin-bottom: 6px; }
+      table { width: 100%; border-collapse: collapse; }
+      th { background: #0A2240; color: #fff; text-align: left; padding: 6px 7px; font-size: 10.5px; }
+      td { border-bottom: 1px solid #e2e8f0; padding: 5px 7px; vertical-align: top; }
+      tr:nth-child(even) td { background: #f8fafc; }
+      thead { display: table-header-group; } tr { page-break-inside: avoid; }
+      @media print { body { margin: 10mm; } @page { size: A4 landscape; } }
+    </style></head><body>
+    <div class="head"><div class="org">Centre for Entrepreneurship Development · Anna University</div>
+      <h1>${escHtml(reportTitle)}</h1><div class="mut">Generated on ${today}${evaluator !== 'all' ? ` · Evaluated by ${escHtml(evaluator)}` : ''}</div></div>
+    <div class="kpis">
+      <div class="kpi"><b>${apps.length}</b>Startups</div>
+      <div class="kpi"><b>${selected}</b>Selected</div>
+      <div class="kpi"><b>${funded.length}</b>Funded</div>
+      <div class="kpi"><b>${notFunded.length}</b>Not funded</div>
+    </div>
+    ${chart ? `<h2>Marks by attempt (average)</h2><div class="chart">${chart}</div><div class="mut" style="margin-bottom:8px">Graph covers the ${graphApps.length} startup(s) with 2 or more marks.</div>` : ''}
+    ${table('Funded', funded)}
+    ${table('Not funded', notFunded)}
+    <script>window.onload = function () { setTimeout(function () { window.print(); }, 300); };</script>
+    </body></html>`);
+  win.document.close();
+  return true;
+}
+
+
+// One A4 page per startup: who, what, where they are, every pitching attempt with marks, grant.
+export function printOnePageReports(apps, reportTitle = 'One-Page Startup Report') {
+  if (!apps || !apps.length) return false;
+  const win = window.open('', '_blank');
+  if (!win) return false;
+  const today = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  const ord = (n) => ['First', 'Second', 'Third', 'Fourth', 'Fifth'][n - 1] || ('#' + n);
+
+  const roundBlock = (title, reviewer, round) => {
+    const att = getRoundAttempts(round);
+    const body = att.length ? att.map((x, i) => `
+      <tr><td>${ord(x.attemptNumber || i + 1)} attempt</td><td>${escHtml(x.date && x.date !== '—' ? fmtDate(x.date) : '')}</td>
+      <td><b>${escHtml(x.scoreOutOf10 ?? '–')}/10</b> (${escHtml(x.total ?? '–')}/100)</td>
+      <td>${escHtml(String(x.outcome || '').toUpperCase())}</td><td>${escHtml(x.remarks || '')}</td></tr>`).join('')
+      : '<tr><td colspan="5" class="mut">Not evaluated yet</td></tr>';
+    return `<div class="sec">${escHtml(title)} <span class="mut">· ${escHtml(reviewer)}</span></div>
+      <table><thead><tr><th style="width:15%">Attempt</th><th style="width:14%">Date</th><th style="width:20%">Marks</th><th style="width:14%">Decision</th><th>Remarks</th></tr></thead><tbody>${body}</tbody></table>`;
+  };
+
+  const pages = apps.map(a => {
+    const g = a.grant || {};
+    return `<section class="page">
+      <div class="head"><div class="org">Centre for Entrepreneurship Development · Anna University</div>
+        <div class="mut">${escHtml(reportTitle)} · Generated ${today}</div></div>
+      <h1>${escHtml(a.applicantName)} <span class="id">${escHtml(a.applicationId)}</span></h1>
+      <div class="facts">
+        <div><span>Startup / Idea</span><b>${escHtml(displayIdea(a) || '—')}</b></div>
+        <div><span>Sector</span><b>${escHtml(a.sector || '—')}</b></div>
+        <div><span>College</span><b>${escHtml(a.college || '—')}</b></div>
+        <div><span>Phone</span><b>${escHtml(a.phone || '—')}</b></div>
+        <div><span>Batch</span><b>${escHtml(a.batch || '—')}</b></div>
+        <div><span>Current stage</span><b>${escHtml(stageLabel(a.stage))}</b></div>
+        <div><span>Status</span><b>${escHtml(String(a.status || '').toUpperCase())}</b></div>
+        <div><span>Funding</span><b>${isFunded(a) ? 'Funded' : 'Not funded'}</b></div>
+      </div>
+      ${a.problemStatement ? `<div class="sec">Problem</div><p>${escHtml(a.problemStatement).slice(0, 380)}</p>` : ''}
+      ${a.proposedSolution ? `<div class="sec">Solution</div><p>${escHtml(a.proposedSolution).slice(0, 380)}</p>` : ''}
+      ${roundBlock('Round 1 — Pitching', 'Arun Kumar R', a.rounds?.r1)}
+      ${roundBlock('Round 2 — Final panel', 'Sakthivel S', a.rounds?.r2)}
+      ${hasAttemptGraph(a) ? `<div class="sec">Marks across attempts</div>
+      <div style="max-width: 520px;">${timelineChartSvg(attemptTimeline(a), { width: 560, height: 200 })}</div>` : ''}
+      ${isFunded(a) ? `<div class="sec">Phase releases</div>
+      <p>Phase 1: ${escHtml(g.phase1?.status || 'pending')} &nbsp;·&nbsp; Phase 2: ${escHtml(g.phase2?.status || 'pending')} &nbsp;·&nbsp; Phase 3: ${escHtml(g.phase3?.status || 'pending')}</p>` : ''}
+    </section>`;
+  }).join('');
+
+  win.document.open();
+  win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8" /><title>${escHtml(reportTitle)} - CED Anna University</title>
+    <style>
+      body { font-family: "Segoe UI", Arial, sans-serif; color: #0f172a; font-size: 12px; margin: 0; }
+      .page { padding: 16mm 14mm; page-break-after: always; height: 267mm; box-sizing: border-box; overflow: hidden; }
+      .page:last-child { page-break-after: auto; }
+      .head { border-bottom: 2.5px solid #0A2240; padding-bottom: 8px; margin-bottom: 12px; }
+      .org { font-size: 14px; font-weight: 800; color: #0A2240; text-transform: uppercase; }
+      h1 { font-size: 20px; margin: 0 0 10px; } .id { font-size: 12px; color: #0B6E8A; font-family: monospace; margin-left: 8px; }
+      .mut { color: #64748b; font-size: 11px; }
+      .facts { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+      .facts div { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 9px; }
+      .facts span { display: block; font-size: 9.5px; text-transform: uppercase; color: #64748b; font-weight: 700; } .facts b { font-size: 12px; }
+      .sec { font-weight: 800; font-size: 12.5px; color: #0A2240; margin: 12px 0 5px; border-left: 4px solid #0B6E8A; padding-left: 8px; }
+      table { width: 100%; border-collapse: collapse; } th { background: #0A2240; color: #fff; text-align: left; padding: 5px 7px; font-size: 10.5px; }
+      td { border-bottom: 1px solid #e2e8f0; padding: 5px 7px; vertical-align: top; } p { margin: 4px 0; line-height: 1.45; }
+      @media print { @page { size: A4 portrait; margin: 0; } }
+    </style></head><body>${pages}
+    <script>window.onload = function () { setTimeout(function () { window.print(); }, 300); };</script></body></html>`);
+  win.document.close();
   return true;
 }
