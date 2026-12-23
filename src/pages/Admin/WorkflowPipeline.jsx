@@ -1,27 +1,27 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { isFunded, displayIdea } from '../../services/reportUtils';
 import Icon from '../../components/common/Icon';
-import { STAGES, stageLabel, stagePct, fmtDate, fmtMoney, getAppYear, cleanAppId } from '../../services/utils';
+import { STAGES, stageLabel, stagePct, fmtDate, getAppYear, cleanAppId } from '../../services/utils';
 import { exportApplicationsExcel } from '../../services/excelService';
 
 const STAGE_PAGE_MAP = {
   registration: { page: 'applications', label: 'Applications Register' },
-  bootcamp: { page: 'applications', label: 'Bootcamp Applicants' },
   ced_evaluation: { page: 'evaluations', label: 'CED Evaluation Panel' },
   data_collection: { page: 'applications', label: 'Data Collection Register' },
   ced_final: { page: 'evaluations', label: 'Final Evaluation Panel' },
   edi_evaluation: { page: 'edi', label: 'Grant Review Committee (EDI)' },
-  approval: { page: 'grants', label: 'Voucher 1 (Sanctions & Approval)' },
-  grant_phase1: { page: 'grants', label: 'Phase 1 Grant Disbursements' },
-  grant_phase2: { page: 'grants', label: 'Phase 2 Grant Disbursements' },
-  grant_phase3: { page: 'grants', label: 'Phase 3 Grant Disbursements' },
+  approval: { page: 'grants', label: 'Voucher 1 (Funding Approval)' },
+  grant_phase1: { page: 'grants', label: 'Phase 1 Releases' },
+  grant_phase2: { page: 'grants', label: 'Phase 2 Releases' },
+  grant_phase3: { page: 'grants', label: 'Phase 3 Releases' },
   completed: { page: 'startups', label: 'Voucher 2 (Completed Startups)' },
   // Compatibility aliases
   grant_review: { page: 'edi', label: 'Grant Review Committee (EDI)' },
-  grant_approval: { page: 'grants', label: 'Voucher 1 (Sanctions & Approval)' },
-  phase1: { page: 'grants', label: 'Phase 1 Grant Disbursements' },
-  phase2: { page: 'grants', label: 'Phase 2 Grant Disbursements' },
-  phase3: { page: 'grants', label: 'Phase 3 Grant Disbursements' }
+  grant_approval: { page: 'grants', label: 'Voucher 1 (Funding Approval)' },
+  phase1: { page: 'grants', label: 'Phase 1 Releases' },
+  phase2: { page: 'grants', label: 'Phase 2 Releases' },
+  phase3: { page: 'grants', label: 'Phase 3 Releases' }
 };
 
 const WorkflowPipeline = () => {
@@ -187,7 +187,7 @@ const WorkflowPipeline = () => {
       <div style={{ marginBottom: '22px' }}>
         <div style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          marginBottom: '14px'
+          marginBottom: '14px', flexWrap: 'wrap', gap: '10px'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <div style={{
@@ -230,14 +230,13 @@ const WorkflowPipeline = () => {
         ) : (
           <div style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))',
             gap: '12px'
           }}>
             {latestRegistrations.map((app, idx) => {
               const isNew = idx === 0;
               const stageColors = {
                 registration: { bg: '#E8F6F9', border: 'var(--cyan-300)', dot: 'var(--cyan-600)' },
-                bootcamp:     { bg: '#FEF3E2', border: '#F5D8A0',         dot: 'var(--warning)' },
                 ced_evaluation: { bg: '#EFEBF9', border: '#D4C9F5',       dot: 'var(--violet)' },
                 approval:     { bg: '#ECFDF5', border: '#A7F3D0',         dot: 'var(--success)' },
               };
@@ -262,7 +261,7 @@ const WorkflowPipeline = () => {
                     <div style={{
                       position: 'absolute', top: '-1px', right: '12px',
                       background: 'var(--cyan-600)', color: '#fff',
-                      fontSize: '10px', fontWeight: 700, letterSpacing: '.05em',
+                      fontSize: '11px', fontWeight: 700, letterSpacing: '.05em',
                       padding: '2px 8px', borderRadius: '0 0 6px 6px',
                       textTransform: 'uppercase'
                     }}>
@@ -298,14 +297,14 @@ const WorkflowPipeline = () => {
 
                   {/* Info pills row */}
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px' }}>
-                    {app.ideaName && (
+                    {displayIdea(app) && (
                       <span style={{
                         fontSize: '11.5px', fontWeight: 600,
                         background: 'var(--navy-900)', color: '#fff',
                         padding: '2px 8px', borderRadius: '6px',
                         maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'
                       }}>
-                        {app.ideaName}
+                        {displayIdea(app)}
                       </span>
                     )}
                     {app.batch && (
@@ -375,9 +374,9 @@ const WorkflowPipeline = () => {
                     <span className="tr-id">{app.applicationId}</span>
                   </div>
                   <div className="tr-what">
-                    {app.stage === 'registration' ? 'Pending bootcamp attendance' : 'CED evaluation pending'}
+                    {app.stage === 'registration' ? 'Registered — waiting for Round 1 pitching' : 'CED evaluation pending'}
                   </div>
-                  <div className="tr-meta">{stageLabel(app.stage)} &middot; {app.ideaName || 'No idea name'}</div>
+                  <div className="tr-meta">{stageLabel(app.stage)} &middot; {displayIdea(app) || 'No idea name'}</div>
                 </div>
                 <div className="tr-open">
                   <button className="btn btn-primary btn-sm" onClick={() => openDrawer(app.applicationId)}>
@@ -464,7 +463,7 @@ const WorkflowPipeline = () => {
                 <th>Idea / Startup</th>
                 <th>Sector</th>
                 <th>Stage</th>
-                <th>Sanctioned Amount</th>
+                <th>Funding</th>
                 <th>Last Updated</th>
                 <th>Actions</th>
               </tr>
@@ -482,13 +481,13 @@ const WorkflowPipeline = () => {
                         </span>
                       </td>
                       <td className="cell-strong">{app.applicantName}</td>
-                      <td>{app.ideaName || '—'}</td>
+                      <td>{displayIdea(app) || '—'}</td>
                       <td>{app.sector || '—'}</td>
                       <td>
                         <span className="badge badge-info">{stageLabel(app.stage)}</span>
                       </td>
-                      <td style={{ fontWeight: 600, color: 'var(--success)' }}>
-                        {app.grant && app.grant.approvedAmount ? fmtMoney(app.grant.approvedAmount) : '—'}
+                      <td style={{ fontWeight: 600, color: isFunded(app) ? 'var(--success)' : 'var(--slate-500)' }}>
+                        {isFunded(app) ? 'Funded' : 'Not funded'}
                       </td>
                       <td>{fmtDate(app.lastUpdated)}</td>
                       <td>

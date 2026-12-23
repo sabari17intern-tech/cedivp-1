@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../common/Icon';
 import { downloadExcelTemplate, parseExcelFile } from '../../services/excelService';
-import { validPhone, validEmail, todayISO, stageLabel } from '../../services/utils';
+import { validPhone, validEmail, todayISO, stageLabel, nextApplicationId, nextMemberId } from '../../services/utils';
 
 const ExcelImportModal = () => {
   const { db, updateDb, closeModal, showToast } = useAuth();
@@ -90,9 +90,9 @@ const ExcelImportModal = () => {
     const newUsers = [...db.users];
 
     validRows.forEach(r => {
-      const appSeq = newApps.length + 1;
-      const appId = 'GRT-' + (db.meta.currentBatch || '2026-27').replace(/\//g, '-') + '-' + String(appSeq).padStart(3, '0');
-      const memId = 'MEM-' + String(newMembers.length + 1).padStart(3, '0');
+
+      const appId = nextApplicationId({ applications: newApps, trash: db.trash }, db.meta.currentBatch || '2026-27', 3);
+      const memId = nextMemberId(newMembers);
 
       newMembers.push({
         memberId: memId,
@@ -123,11 +123,9 @@ const ExcelImportModal = () => {
         status: 'pending',
         createdDate: now,
         lastUpdated: now,
-        bootcamp: { attended: targetStage !== 'registration', date: now, remarks: 'Bulk imported' },
         data: { consentLetter: false, fundingTemplate: false, msmeRegistered: false, msmeNumber: '', status: 'pending', submittedDate: '' },
         rounds: {},
         finalEval: { status: 'pending', decision: '', remarks: '', date: '' },
-        bank: { accountName: '', accountNumber: '', bankName: '', ifscCode: '', branch: '' },
         registration: { udyamNumber: '', gstNumber: '', panNumber: '', registrationType: '' },
         edi: { status: 'not_submitted', grantReviewAppId: '', decisionDate: '', remarks: '' },
         grant: { approvalDate: '', sanctionLetterNo: '', approvedAmount: 0, grantType: 'Grant Fund', bankVerification: 'Pending', agreementStatus: 'Pending', phase1: { amount: 0, eligibleAmount: 0, releaseDate: '', status: 'pending', refNumber: '', remarks: '' }, phase2: { amount: 0, eligibleAmount: 0, releaseDate: '', status: 'pending', refNumber: '', remarks: '' }, phase3: { amount: 0, eligibleAmount: 0, releaseDate: '', status: 'pending', refNumber: '', remarks: '' } },
@@ -172,7 +170,7 @@ const ExcelImportModal = () => {
       <div className="modal-body">
         <div className="callout callout-info" style={{ marginBottom: '14px' }}>
           <Icon name="info" />
-          <span>Upload your Excel (.xlsx) or CSV file to add multiple students in bulk. You can place them directly into <b>Bootcamp Completed</b> or any stage.</span>
+          <span>Upload your Excel (.xlsx) or CSV file to add multiple students in bulk. New students start at <b>Registration</b> — or pick a later stage below.</span>
         </div>
 
         <div style={{ marginBottom: '14px', background: 'var(--slate-50)', padding: '12px 14px', borderRadius: '8px', border: '1px solid var(--slate-200)' }}>
@@ -184,10 +182,9 @@ const ExcelImportModal = () => {
             onChange={(e) => setTargetStage(e.target.value)}
           >
             <option value="registration">1. Registration (Default)</option>
-            <option value="bootcamp">2. Bootcamp Completed (Places directly into Bootcamp Completed stage)</option>
-            <option value="ced_evaluation">3. CED Evaluation (Round 1 / Round 2 Ready)</option>
-            <option value="data_collection">4. Data Collection / Verification</option>
-            <option value="edi_evaluation">5. Grant Review (EDI)</option>
+            <option value="ced_evaluation">2. CED Evaluation (Round 1 / Round 2 pitching)</option>
+            <option value="data_collection">3. Data Collection / Verification</option>
+            <option value="edi_evaluation">4. Grant Review (EDI)</option>
           </select>
         </div>
 
@@ -217,8 +214,8 @@ const ExcelImportModal = () => {
         </div>
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '12px' }}>
-          <button className="btn btn-ghost btn-sm" onClick={() => downloadExcelTemplate('bootcamp')}>
-            <Icon name="download" /> Download Bootcamp Excel Template (.xlsx)
+          <button className="btn btn-ghost btn-sm" onClick={() => downloadExcelTemplate('sample')}>
+            <Icon name="download" /> Download Sample Template (with examples)
           </button>
           <button className="btn btn-ghost btn-sm" onClick={() => downloadExcelTemplate('general')}>
             <Icon name="download" /> Download Blank Template (.xlsx)

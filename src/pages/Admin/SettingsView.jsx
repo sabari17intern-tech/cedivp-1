@@ -3,10 +3,14 @@ import { useAuth } from '../../context/AuthContext';
 import Icon from '../../components/common/Icon';
 import { downloadTextFile } from '../../services/excelService';
 import { todayISO, fmtDate } from '../../services/utils';
+import WeeklyBackupCard from '../../components/common/WeeklyBackupCard';
+import { displayIdea } from '../../services/reportUtils';
+import { DRIVE_FOLDER_URL, isDriveUrl } from '../../services/driveService';
 
 const SettingsView = () => {
   const { db, updateDb, showToast, restoreApplications, permanentDeleteApplications } = useAuth();
   const [currentBatch, setCurrentBatch] = useState(db.meta ? db.meta.currentBatch || '2026-27' : '2026-27');
+  const [driveUrl, setDriveUrl] = useState(db.meta?.driveUploadUrl || '');
 
   // Trash state
   const trash = db.trash || [];
@@ -88,7 +92,8 @@ const SettingsView = () => {
       try {
         const parsed = JSON.parse(e.target.result);
         if (parsed && Array.isArray(parsed.applications) && Array.isArray(parsed.members)) {
-          updateDb(parsed);
+          if (!window.confirm(`Restore this file? It replaces ALL current data (${(db.applications || []).length} applications) with the file's ${parsed.applications.length} applications for everyone.`)) return;
+          updateDb(parsed, { immediate: true });
           showToast('Database restored successfully from backup.', 'success');
         } else {
           showToast('Invalid backup file format.', 'danger');
@@ -100,50 +105,19 @@ const SettingsView = () => {
     reader.readAsText(file);
   };
 
+  const handleSaveDrive = () => {
+    const url = driveUrl.trim();
+    if (url && !isDriveUrl(url)) {
+      showToast('Paste the Apps Script Web app URL (https://script.google.com/macros/s/…/exec).', 'warning');
+      return;
+    }
+    updateDb({ ...db, meta: { ...db.meta, driveUploadUrl: url } });
+    showToast(url ? 'Drive upload link saved.' : 'Drive upload link removed.', 'success');
+  };
+
   const handleSaveBatch = () => {
     updateDb({ ...db, meta: { ...db.meta, currentBatch } });
     showToast('Batch settings saved.', 'success');
-  };
-
-  /* ── Email Login Audit Logs ── */
-  const [emailLogSearch, setEmailLogSearch] = useState('');
-  const emailLogins = db.emailLogins || [];
-
-  const filteredEmailLogs = emailLogins.filter(log => {
-    if (!emailLogSearch.trim()) return true;
-    const q = emailLogSearch.toLowerCase();
-    return (
-      (log.email && log.email.toLowerCase().includes(q)) ||
-      (log.name && log.name.toLowerCase().includes(q)) ||
-      (log.applicationId && log.applicationId.toLowerCase().includes(q))
-    );
-  });
-
-  const handleExportEmailLogs = () => {
-    if (emailLogins.length === 0) {
-      showToast('No email login logs to export.', 'info');
-      return;
-    }
-    const headers = ['Email', 'Name', 'Role', 'Application ID', 'Login Time (ISO)', 'Formatted Time', 'Method'];
-    const rows = emailLogins.map(l => [
-      `"${l.email || ''}"`,
-      `"${l.name || ''}"`,
-      `"${l.role || ''}"`,
-      `"${l.applicationId || ''}"`,
-      `"${l.loginTime || ''}"`,
-      `"${l.formattedTime || ''}"`,
-      `"${l.method || 'email_otp'}"`
-    ]);
-    const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-    downloadTextFile(`ced-email-login-history-${todayISO()}.csv`, csvContent, 'text/csv');
-    showToast('Email login history exported as CSV.', 'success');
-  };
-
-  const handleClearEmailLogs = () => {
-    if (window.confirm('Are you sure you want to clear the email login history logs?')) {
-      updateDb({ ...db, emailLogins: [], loginLogs: [] });
-      showToast('Email login history cleared.', 'info');
-    }
   };
 
   return (
@@ -160,15 +134,15 @@ const SettingsView = () => {
         <div className="card" style={{ padding: '20px' }}>
           <h3 style={{ fontSize: '16px', marginBottom: '8px' }}>Database Backup &amp; Restore</h3>
           <p style={{ fontSize: '13px', color: 'var(--slate-500)', marginBottom: '16px' }}>
-            Export full JSON database snapshot containing all applications, scores, sanction letters, and audit logs.
+            Export full JSON database snapshot containing all applications, scores, funding status, and audit logs.
           </p>
-          <div style={{ display: 'flex', gap: '10px' }}>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
             <button className="btn btn-primary" onClick={handleExportBackup}>
               <Icon name="download" /> Export Full Database JSON
             </button>
             <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
               <Icon name="upload" /> Restore JSON
-              <input type="file" accept=".json" style={{ display: 'none' }} onChange={(e) => handleRestoreBackup(e.target.files[0])} />
+              <input type="file" accept=".json" style={{ display: 'none' }} onChange={(e) => { handleRestoreBackup(e.target.files[0]); e.target.value = ''; }} />
             </label>
           </div>
         </div>
@@ -188,139 +162,23 @@ const SettingsView = () => {
         </div>
       </div>
 
-      {/* ── Email Login Audit Logs Card ── */}
-      <div className="table-card" style={{ marginBottom: '28px', borderTop: '3px solid var(--cyan-600)' }}>
-        <div style={{
-          padding: '18px 20px',
-          borderBottom: '1px solid var(--slate-200)',
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <div style={{
-              width: '36px', height: '36px', borderRadius: '8px',
-              background: 'var(--cyan-50, #eff6ff)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-              border: '1px solid var(--cyan-200, #bfdbfe)'
-            }}>
-              <Icon name="mail" size={18} style={{ color: 'var(--cyan-700)' }} />
-            </div>
-            <div>
-              <h3 style={{ fontSize: '15px', margin: 0 }}>
-                Email Login History &amp; Access Logs
-                {emailLogins.length > 0 && (
-                  <span style={{
-                    marginLeft: '8px', fontSize: '12px', fontWeight: 700,
-                    background: 'var(--cyan-700)', color: '#fff',
-                    padding: '2px 8px', borderRadius: '999px'
-                  }}>
-                    {emailLogins.length} {emailLogins.length === 1 ? 'Login' : 'Logins'}
-                  </span>
-                )}
-              </h3>
-              <div style={{ fontSize: '12px', color: 'var(--slate-400)', marginTop: '2px' }}>
-                Verified email accounts and their timestamps recorded in the database.
-              </div>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-            <div className="topbar-search" style={{ maxWidth: '220px' }}>
-              <Icon name="search" />
-              <input
-                type="text"
-                placeholder="Search email, name..."
-                value={emailLogSearch}
-                onChange={e => setEmailLogSearch(e.target.value)}
-              />
-            </div>
-            {emailLogins.length > 0 && (
-              <>
-                <button
-                  className="btn btn-secondary btn-sm"
-                  onClick={handleExportEmailLogs}
-                  title="Export email logins as CSV file"
-                >
-                  <Icon name="download" size={13} /> Export CSV
-                </button>
-                <button
-                  className="btn btn-ghost btn-sm"
-                  style={{ color: 'var(--slate-500)' }}
-                  onClick={handleClearEmailLogs}
-                  title="Clear login history"
-                >
-                  <Icon name="trash" size={13} /> Clear Logs
-                </button>
-              </>
-            )}
-          </div>
+      <div className="card" style={{ padding: '20px', marginBottom: '18px' }}>
+        <h3 style={{ fontSize: '16px', marginBottom: '8px' }}>Google Drive</h3>
+        <p style={{ fontSize: '13px', color: 'var(--slate-500)', marginBottom: '14px', lineHeight: 1.5 }}>
+          Reports saved with <b>Save to Drive</b> go into the{' '}
+          <a href={DRIVE_FOLDER_URL} target="_blank" rel="noopener noreferrer">CED shared folder</a>.
+          Set-up once: deploy <code>database/drive-upload.gs</code> as an Apps Script Web app (access: Anyone) and paste its URL here.
+        </p>
+        <div className="form-field" style={{ marginBottom: '14px' }}>
+          <label>Apps Script Web app URL</label>
+          <input type="url" placeholder="https://script.google.com/macros/s/…/exec" value={driveUrl} onChange={(e) => setDriveUrl(e.target.value)} />
         </div>
-
-        {/* Email Logins Table */}
-        {emailLogins.length === 0 ? (
-          <div style={{ padding: '40px', textAlign: 'center', color: 'var(--slate-400)' }}>
-            <div style={{
-              width: '48px', height: '48px', borderRadius: '12px',
-              background: 'var(--slate-100)', display: 'flex', alignItems: 'center',
-              justifyContent: 'center', margin: '0 auto 12px'
-            }}>
-              <Icon name="mail" size={20} />
-            </div>
-            <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--slate-600)', marginBottom: '4px' }}>
-              No email login records yet
-            </div>
-            <div style={{ fontSize: '12.5px' }}>
-              When student founders or admins log in with email and verify their OTP, their email and login timestamp will be saved and displayed here.
-            </div>
-          </div>
-        ) : (
-          <div className="tbl-scroll" style={{ maxHeight: '360px', overflowY: 'auto' }}>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Email Address</th>
-                  <th>User / Applicant Name</th>
-                  <th>Role</th>
-                  <th>Grant App ID</th>
-                  <th>Login Timestamp</th>
-                  <th>Auth Method</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredEmailLogs.length > 0 ? filteredEmailLogs.map(log => (
-                  <tr key={log.id}>
-                    <td style={{ fontWeight: 600, color: 'var(--cyan-900)' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <Icon name="mail" size={14} style={{ color: 'var(--cyan-600)' }} />
-                        <span>{log.email}</span>
-                      </div>
-                    </td>
-                    <td style={{ fontWeight: 600 }}>{log.name || '—'}</td>
-                    <td>
-                      <span className={`badge ${log.role === 'admin' ? 'badge-primary' : 'badge-neutral'}`} style={{ textTransform: 'capitalize' }}>
-                        {log.role || 'Applicant'}
-                      </span>
-                    </td>
-                    <td className="cell-id">
-                      {log.applicationId ? log.applicationId : <span style={{ color: 'var(--slate-400)' }}>—</span>}
-                    </td>
-                    <td style={{ fontSize: '12.5px', color: 'var(--slate-700)', fontFamily: 'var(--font-mono)' }}>
-                      {log.formattedTime || (log.loginTime ? new Date(log.loginTime).toLocaleString('en-IN') : '—')}
-                    </td>
-                    <td>
-                      <span className="badge badge-success" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        <Icon name="check" size={11} /> OTP Verified
-                      </span>
-                    </td>
-                  </tr>
-                )) : (
-                  <tr>
-                    <td colSpan="6" className="table-empty">No email login records match your search.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <button className="btn btn-primary btn-sm" onClick={handleSaveDrive}>
+          <Icon name="save" /> Save Drive Link
+        </button>
       </div>
+
+      <WeeklyBackupCard />
 
       {/* ── Trash Management ── */}
       <div className="table-card" style={{ borderTop: '3px solid var(--danger)' }}>
@@ -504,9 +362,9 @@ const SettingsView = () => {
                       <td className="cell-id" style={{ textDecoration: 'line-through', opacity: .7 }}>
                         {a.applicationId}
                       </td>
-                      <td style={{ fontWeight: 600, color: 'var(--slate-600)' }}>{a.applicantName}</td>
+                      <td style={{ fontWeight: 600, color: 'var(--slate-600)' }}>{a.applicantName}{a._mergedInto && <div style={{ fontSize: '11.5px', color: 'var(--cyan-700)', fontWeight: 600 }}>Merged into {a._mergedInto}</div>}</td>
                       <td style={{ fontFamily: 'var(--font-mono)', fontSize: '12px' }}>{a.phone || '—'}</td>
-                      <td>{a.ideaName || '—'}</td>
+                      <td>{displayIdea(a) || '—'}</td>
                       <td>
                         <span className="badge badge-neutral" style={{ opacity: .8 }}>
                           {a.stage || '—'}

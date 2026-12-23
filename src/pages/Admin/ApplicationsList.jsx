@@ -1,17 +1,55 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../../components/common/Icon';
-import { fmtDate, stageLabel, getAppYear, STAGES, cleanAppId, todayISO } from '../../services/utils';
+import { fmtDate, stageLabel, getAppYear, STAGES, cleanAppId, todayISO, memberBelongsToApp } from '../../services/utils';
 import { exportApplicationsExcel } from '../../services/excelService';
+import { findDuplicateGroups, mergeAllExact } from '../../services/mergeService';
+import { displayIdea } from '../../services/reportUtils';
 
 const ApplicationsList = () => {
-  const { db, openDrawer, openModal, trashApplications, navigate } = useAuth();
+  const { db, updateDb, openDrawer, openModal, trashApplications, navigate, showToast, currentUser } = useAuth();
   const [viewMode, setViewMode] = useState('applications'); // 'applications' | 'students'
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState('all');
   const [yearFilter, setYearFilter] = useState('all');
   const [selected, setSelected] = useState(new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [showDupes, setShowDupes] = useState(false);
+  const [hiddenDupes, setHiddenDupes] = useState(() => {
+    try { return new Set(JSON.parse(localStorage.getItem('ced_hidden_dupes') || '[]')); } catch (e) { return new Set(); }
+  });
+  const dupGroups = React.useMemo(
+    () => findDuplicateGroups(db.applications || [], db.members || []).filter(g => !hiddenDupes.has(g.ids.join(','))),
+    [db.applications, db.members, hiddenDupes]
+  );
+  const hideDupGroup = (g) => {
+    const next = new Set(hiddenDupes);
+    next.add(g.ids.join(','));
+    setHiddenDupes(next);
+    try { localStorage.setItem('ced_hidden_dupes', JSON.stringify([...next])); } catch (e) {}
+  };
+  const exactGroups = dupGroups.filter(g => g.strength === 'strong');
+  const [mergeAllText, setMergeAllText] = useState('');
+  const [askMergeAll, setAskMergeAll] = useState(false);
+  const handleMergeAll = () => {
+    if (mergeAllText.trim().toUpperCase() !== 'MERGE') return;
+    try {
+      const res = mergeAllExact(db, exactGroups, currentUser?.name || 'Admin');
+      if (!res.merged.length) { showToast('Nothing to merge.', 'info'); return; }
+      updateDb(res.db, {
+        syncApps: res.mainApps,
+        syncMembers: res.syncMembers,
+        syncUsers: res.syncUsers,
+        deleteAppIds: res.deletedIds,
+        immediate: true
+      });
+      showToast(`Combined ${res.merged.length} group${res.merged.length > 1 ? 's' : ''} (${res.deletedIds.length} duplicate record${res.deletedIds.length > 1 ? 's' : ''} moved to Trash).`, 'success');
+      setAskMergeAll(false); setMergeAllText('');
+    } catch (e) {
+      showToast(e.message || 'Merge failed.', 'danger');
+    }
+  };
+  const openMerge = (ids) => openModal('mergeApps', { ids, onDone: () => setSelected(new Set()) });
 
   // Index student users and members by linked application
   const usersByApp = React.useMemo(() => {
@@ -30,6 +68,7 @@ const ApplicationsList = () => {
     (db.members || []).forEach(m => {
       if (m.memberId) {
         const app = (db.applications || []).find(a =>
+          memberBelongsToApp(m, a) ||
           a.memberId === m.memberId ||
           (a.phone && m.phone && a.phone.replace(/\D/g, '').slice(-10) === m.phone.replace(/\D/g, '').slice(-10))
         );
@@ -273,7 +312,7 @@ const ApplicationsList = () => {
       </div>
 
       {/* ── View Switcher: Grant Applications vs All Registered Students ── */}
-      <div style={{ display: 'flex', gap: '10px', marginBottom: '18px' }}>
+      <div style={{ display: 'flex', gap: '10px', marginBottom: '18px', flexWrap: 'wrap' }}>
         <button
           type="button"
           className={`btn btn-sm ${viewMode === 'applications' ? 'btn-primary' : 'btn-secondary'}`}
@@ -293,6 +332,70 @@ const ApplicationsList = () => {
           All Registered Students ({allStudentsList.length})
         </button>
       </div>
+
+      {/* ── Possible duplicate registrations ── */}
+      {viewMode === 'applications' && dupGroups.length > 0 && (
+        <div className="card" style={{ padding: '12px 16px', marginBottom: '16px', borderLeft: '4px solid var(--warning, #d97706)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+            <div style={{ fontSize: '13.5px' }}>
+              <b>{dupGroups.length} possible duplicate registration{dupGroups.length > 1 ? 's' : ''}</b>
+              <span style={{ color: 'var(--slate-500)' }}> — same person or same team registered more than once.</span>
+            </div>
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              {exactGroups.length > 0 && (
+                <button className="btn btn-primary btn-sm" onClick={() => setAskMergeAll(v => !v)}>
+                  Merge all exact duplicates ({exactGroups.length})
+                </button>
+              )}
+              <button className="btn btn-secondary btn-sm" onClick={() => setShowDupes(v => !v)}>
+                {showDupes ? 'Hide' : 'Review'}
+              </button>
+            </div>
+          </div>
+          {askMergeAll && (
+            <div style={{ marginTop: '12px', padding: '12px', background: 'var(--slate-50)', border: '1px solid var(--slate-200)', borderRadius: '8px', fontSize: '13px' }}>
+              <div style={{ marginBottom: '8px' }}>
+                Combines the <b>{exactGroups.length}</b> groups marked <b>Very likely</b> (same mobile number, same email, or already a team member).
+                In each group the record furthest along is kept; the others are merged into it and moved to Trash (restorable from Settings → Trash).
+                Groups marked <b>Check</b> (same name or same startup name only) are not touched — merge those one by one.
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <input value={mergeAllText} onChange={e => setMergeAllText(e.target.value)} placeholder="Type MERGE to confirm" style={{ maxWidth: '220px' }} autoComplete="off" />
+                <button className="btn btn-primary btn-sm" disabled={mergeAllText.trim().toUpperCase() !== 'MERGE'} onClick={handleMergeAll}>Combine now</button>
+                <button className="btn btn-secondary btn-sm" onClick={() => { setAskMergeAll(false); setMergeAllText(''); }}>Cancel</button>
+              </div>
+            </div>
+          )}
+          {showDupes && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '12px' }}>
+              {dupGroups.map(g => (
+                <div key={g.ids.join(',')} style={{ border: '1px solid var(--slate-200)', borderRadius: '8px', padding: '10px 12px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                    <div style={{ fontSize: '12.5px', fontWeight: 700 }}>
+                      <span className={`badge ${g.strength === 'strong' ? 'badge-danger' : 'badge-warning'}`} style={{ marginRight: '6px' }}>
+                        {g.strength === 'strong' ? 'Very likely' : 'Check'}
+                      </span>
+                      {g.reason}
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      <button className="btn btn-primary btn-xs" onClick={() => openMerge(g.ids)}>Merge…</button>
+                      <button className="btn btn-secondary btn-xs" onClick={() => hideDupGroup(g)} title="These are different people/teams — stop showing this">Not a duplicate</button>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    {g.apps.map(a => (
+                      <button key={a.applicationId} type="button" onClick={() => openDrawer(a.applicationId)}
+                        style={{ textAlign: 'left', background: 'none', border: 'none', padding: '2px 0', cursor: 'pointer', fontSize: '12.5px', color: 'var(--slate-700)', wordBreak: 'break-word' }}>
+                        <b style={{ color: 'var(--cyan-700)' }}>{a.applicationId}</b> · {a.applicantName} · {a.phone || 'no phone'} · {displayIdea(a) || '—'} · {stageLabel(a.stage)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* ── Bulk-action bar (slides in when selection > 0) ── */}
       {selectedCount > 0 && (
@@ -324,6 +427,18 @@ const ApplicationsList = () => {
             >
               Clear Selection
             </button>
+
+            {viewMode === 'applications' && selectedCount >= 2 && (
+              <button
+                className="btn btn-sm"
+                style={{ background: 'var(--cyan-600)', border: 'none', color: '#fff', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700 }}
+                onClick={() => openMerge([...selected].filter(id => allFilteredIds.includes(id)))}
+                title="Combine duplicate registrations of the same person or team into one application"
+              >
+                <Icon name="members" size={14} />
+                Merge {selectedCount} into one
+              </button>
+            )}
 
             {!confirmDelete ? (
               <button
@@ -486,7 +601,7 @@ const ApplicationsList = () => {
                         })()}
                       </td>
                       <td>{a.phone}</td>
-                      <td>{a.ideaName || '—'}</td>
+                      <td>{displayIdea(a) || '—'}</td>
                       <td><span className="badge badge-info">{stageLabel(a.stage)}</span></td>
                       <td><span className={`badge ${a.status === 'selected' ? 'badge-success' : 'badge-neutral'}`}>{a.status}</span></td>
                       <td>{fmtDate(a.createdDate)}</td>

@@ -59,7 +59,6 @@ export function mapApplicationToSupabase(a) {
     status: a.status || 'pending',
     pitch_link: a.pitchLink || a.registration?.pitchLink || null,
     pitch_deck_link: a.pitchDeckLink || a.pitchLink || a.registration?.pitchLink || null,
-    bootcamp: a.bootcamp || {},
     data_collection: a.data || {},
     rounds: a.rounds || {},
     final_eval: a.finalEval || {},
@@ -187,8 +186,9 @@ export async function syncApplicantFull({ application, member, user, notificatio
         }], { onConflict: 'notif_id' })
       );
     }
-    await Promise.all(promises);
-    return { success: true };
+    const results = await Promise.all(promises);
+    const failed = results.find(r => r && r.error);
+    return failed ? { success: false, error: failed.error } : { success: true };
   } catch (err) {
     console.warn('syncApplicantFull error:', err);
     return { success: false, error: err };
@@ -201,16 +201,6 @@ export async function deleteApplicationFromSupabase(appId) {
     await supabaseClient.from('ivp_applications').delete().eq('application_id', appId);
   } catch (e) {
     console.warn('deleteApplicationFromSupabase error:', e);
-  }
-}
-
-export async function checkSupabaseHealth() {
-  if (!supabaseClient) return false;
-  try {
-    const { error } = await supabaseClient.from('ivp_app_state').select('id').eq('id', 1).maybeSingle();
-    return !error;
-  } catch (e) {
-    return false;
   }
 }
 

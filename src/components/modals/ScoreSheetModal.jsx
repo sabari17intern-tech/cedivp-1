@@ -3,6 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import Icon from '../common/Icon';
 import { ROUND_CRITERIA, ROUND2_CRITERIA, scoreTotalFor, scoreOutOf10For, getRoundAttempts } from '../../services/dbStore';
 import { todayISO, stageLabel, stageIndex } from '../../services/utils';
+import { displayIdea } from '../../services/reportUtils';
 
 const ScoreSheetModal = () => {
   const { db, updateDb, modalParams, closeModal, showToast } = useAuth();
@@ -139,7 +140,7 @@ const ScoreSheetModal = () => {
         <div style={{ background: 'var(--navy-900)', color: '#fff', padding: '14px', borderRadius: '8px', marginBottom: '16px', display: 'flex', justify: 'space-between', alignItems: 'center' }}>
           <div>
             <div style={{ fontSize: '15px', fontWeight: 700 }}>{app.applicantName}</div>
-            <div style={{ fontSize: '12px', color: 'var(--cyan-300)' }}>{app.applicationId} &middot; {app.ideaName}</div>
+            <div style={{ fontSize: '12px', color: 'var(--cyan-300)' }}>{app.applicationId} {displayIdea(app) ? <> &middot; {displayIdea(app)}</> : null}</div>
             <div style={{ fontSize: '11.5px', color: '#94a3b8', marginTop: '2px' }}>
               Round {round} Total Attempts: <strong>{existingAttempts.length}</strong> {hasExisting && `(Current: Attempt #${currentAttemptNumber})`}
             </div>
@@ -233,7 +234,7 @@ const ScoreSheetModal = () => {
                           {att.scoreOutOf10} / 10
                         </td>
                         <td style={{ padding: '4px 8px' }}>
-                          <span className={`badge ${att.outcome === 'selected' ? 'badge-success' : att.outcome === 'rejected' ? 'badge-danger' : 'badge-warning'}`} style={{ fontSize: '10px' }}>
+                          <span className={`badge ${att.outcome === 'selected' ? 'badge-success' : att.outcome === 'rejected' ? 'badge-danger' : 'badge-warning'}`} style={{ fontSize: '11px' }}>
                             {att.outcome || 'Pending'}
                           </span>
                         </td>

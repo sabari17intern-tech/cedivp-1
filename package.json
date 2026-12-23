@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node test_browser_suite.js"
+    "test": "vitest run"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",
@@ -20,7 +20,7 @@
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",
-    "puppeteer-core": "^25.15.0",
-    "vite": "^6.1.1"
+    "vite": "^6.1.1",
+    "vitest": "^3.2.7"
   }
 }

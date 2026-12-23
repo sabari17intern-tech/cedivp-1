@@ -22,7 +22,7 @@ const Register = () => {
     solution: '',
     sector: SECTORS[0],
     type: 'individual',
-    funding: 200000,
+    funding: 0,
     registered: 'No',
     ppt: '',
     udyam: '',
@@ -90,6 +90,9 @@ const Register = () => {
           <p style={{ fontSize: '13.5px', color: 'var(--slate-500)' }}>
             Centre for Entrepreneurship Development, Anna University
           </p>
+          <p style={{ fontSize: '12.5px', color: 'var(--cyan-700)', fontWeight: 600, marginTop: '6px' }}>
+            Create your account. Next step: Round 1 pitching (CED Evaluation).
+          </p>
         </div>
 
         {successInfo ? (
@@ -101,12 +104,12 @@ const Register = () => {
             <p style={{ fontSize: '14px', color: 'var(--slate-600)', marginBottom: '12px' }}>
               Your Grant Application ID has been created: <strong style={{ color: 'var(--cyan-700)', fontFamily: 'var(--font-mono)' }}>{successInfo.appId}</strong>
             </p>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 12px', background: 'rgba(16, 185, 129, 0.1)', color: '#059669', borderRadius: '999px', fontSize: '12px', fontWeight: 600, marginBottom: '16px' }}>
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#10b981', display: 'inline-block' }}></span>
-              Saved Live in Supabase Database
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 12px', background: successInfo.cloudSaved ? 'rgba(16, 185, 129, 0.1)' : 'rgba(217, 119, 6, 0.1)', color: successInfo.cloudSaved ? '#059669' : '#b45309', borderRadius: '999px', fontSize: '12px', fontWeight: 600, marginBottom: '16px' }}>
+              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: successInfo.cloudSaved ? '#10b981' : '#d97706', display: 'inline-block' }}></span>
+              {successInfo.cloudSaved ? 'Saved to the CED database' : 'Saved on this device only — please sign in again when you are online'}
             </div>
             <p style={{ fontSize: '13px', color: 'var(--slate-500)', marginBottom: '24px' }}>
-              You can now sign in using your mobile number: <strong>{successInfo.phone}</strong> and password: <strong>{String(successInfo.phone || '').slice(-3)}@ced</strong>.
+              You can now sign in using your mobile number: <strong>{successInfo.phone}</strong> and password: <strong>{String(successInfo.phone || '').slice(-3)}@ced</strong> (last 3 digits of your mobile number + @ced).
             </p>
             <button className="btn btn-primary" onClick={() => { setSuccessInfo(null); navigate('login'); }}>
               Go to Sign In
@@ -181,10 +184,6 @@ const Register = () => {
                 <select id="sector" value={formData.sector} onChange={handleChange}>
                   {SECTORS.map(s => <option key={s} value={s}>{s}</option>)}
                 </select>
-              </div>
-              <div className="form-field">
-                <label>Funding Requested (₹)</label>
-                <input id="funding" type="number" min="0" max="300000" value={formData.funding} onChange={handleChange} />
               </div>
             </div>
 

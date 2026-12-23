@@ -1,30 +1,17 @@
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../common/Icon';
-import { resolveStudentApplication } from '../../services/utils';
+import { resolveStudentApplication, getTeamMembers, normalizePhone10 } from '../../services/utils';
+import { ADMIN_GROUPS, groupForPage } from './AdminTabs';
 
-const ADMIN_NAV = [
-  { key: 'workflow', label: 'Workflow', icon: 'workflow' },
-  { key: 'startups', label: 'Startups', icon: 'rocket' },
-  { key: 'applications', label: 'Applications', icon: 'applications' },
-  { key: 'evaluations', label: 'Evaluations', icon: 'evaluations' },
-  { key: 'reviewers', label: 'Reviewer Activity', icon: 'userCheck' },
-  { key: 'edi', label: 'Grant Review', icon: 'edi' },
-  { key: 'grants', label: 'Grants', icon: 'grants' },
-  { key: 'analytics', label: 'Analytics', icon: 'chart' },
-  { key: 'documents', label: 'Documents', icon: 'documents' },
-  { key: 'reports', label: 'Reports', icon: 'reports' },
-  { key: 'settings', label: 'Settings', icon: 'settings' },
-];
 
 const APPLICANT_NAV = [
-  { key: 'myDashboard', label: 'Home & Status', icon: 'dashboard' },
+  { key: 'myDashboard', label: 'Home', icon: 'dashboard' },
   { key: 'myApplication', label: 'My Details', icon: 'applications' },
-  { key: 'myTeam', label: 'My Team', icon: 'teams' },
-  { key: 'myDocuments', label: 'Documents', icon: 'documents' },
-  { key: 'myGrant', label: 'Grant Money', icon: 'grants' },
+  { key: 'myDocuments', label: 'Pitch Deck', icon: 'documents' },
+  { key: 'myGrant', label: 'Funding Status', icon: 'grants' },
   { key: 'myNotifications', label: 'Notifications', icon: 'bell' },
-  { key: 'myProfile', label: 'Profile', icon: 'settings' },
+  { key: 'myProfile', label: 'My Account', icon: 'settings' },
 ];
 
 const Sidebar = ({ isOpen, onClose }) => {
@@ -32,11 +19,19 @@ const Sidebar = ({ isOpen, onClose }) => {
   if (!currentUser) return null;
 
   const isAdmin = currentUser.role === 'admin';
-  const navItems = isAdmin ? ADMIN_NAV : APPLICANT_NAV;
 
-  const userApp = !isAdmin ? resolveStudentApplication(db?.applications, currentUser) : null;
+  const activeGroup = isAdmin ? groupForPage(currentPage).key : null;
 
-  const effectiveName = (!isAdmin && userApp?.applicantName) ? userApp.applicantName : (currentUser.name || 'User');
+  const userApp = !isAdmin ? resolveStudentApplication(db?.applications, currentUser, db?.members) : null;
+  const myPhone = normalizePhone10(currentUser.phone) || normalizePhone10(currentUser.username);
+  const isTeamMemberLogin = Boolean(userApp && myPhone && normalizePhone10(userApp.phone) !== myPhone);
+  const hasTeam = Boolean(userApp && getTeamMembers(userApp, db?.members || []).length > 0);
+  const studentNav = hasTeam
+    ? [...APPLICANT_NAV.slice(0, 2), { key: 'myTeam', label: 'My Team', icon: 'members' }, ...APPLICANT_NAV.slice(2)]
+    : APPLICANT_NAV;
+  const navItems = isAdmin ? ADMIN_GROUPS.map(g => ({ key: g.tabs[0].page, label: g.label, icon: g.icon, group: g.key })) : studentNav;
+
+  const effectiveName = (!isAdmin && userApp?.applicantName && !isTeamMemberLogin) ? userApp.applicantName : (currentUser.name || 'User');
   const initials = effectiveName
     ? effectiveName.split(' ').filter(Boolean).map(w => w[0]).slice(0, 2).join('').toUpperCase()
     : 'U';
@@ -77,7 +72,7 @@ const Sidebar = ({ isOpen, onClose }) => {
           {navItems.map(item => (
             <button
               key={item.key}
-              className={`nav-item ${currentPage === item.key ? 'active' : ''}`}
+              className={`nav-item ${(isAdmin ? activeGroup === item.group : currentPage === item.key) ? 'active' : ''}`}
               onClick={() => {
                 navigate(item.key);
                 onClose();
@@ -100,7 +95,7 @@ const Sidebar = ({ isOpen, onClose }) => {
             <div className="avatar">{initials}</div>
             <div>
               <div className="name">{effectiveName}</div>
-              <div className="role">{isAdmin ? (currentUser.title || 'Administrator') : 'Grant Applicant'}</div>
+              <div className="role">{isAdmin ? (currentUser.title || 'Administrator') : (isTeamMemberLogin ? 'Team Member' : 'Grant Applicant')}</div>
             </div>
           </div>
           <button className="logout-btn" onClick={logout}>

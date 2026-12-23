@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { isFunded, displayIdea } from '../../services/reportUtils';
 import Icon from '../../components/common/Icon';
-import { fmtMoney, stageLabel, getAppYear, STAGES } from '../../services/utils';
+import { stageLabel, getAppYear, STAGES } from '../../services/utils';
 
 const StartupsList = () => {
   const { db, openDrawer, openModal } = useAuth();
@@ -20,8 +21,7 @@ const StartupsList = () => {
   });
 
   // Summary Metrics
-  const totalSanctioned = applications.reduce((sum, a) => sum + ((a.grant && a.grant.approvedAmount) || 0), 0);
-  const sanctionedCount = applications.filter(a => a.grant && a.grant.approvedAmount > 0).length;
+  const sanctionedCount = applications.filter(isFunded).length;
   const evalCount = applications.filter(a => (a.rounds && (a.rounds.r1 || a.rounds.r2))).length;
 
   const filtered = applications.filter(a => {
@@ -76,16 +76,16 @@ const StartupsList = () => {
           <div className="icn" style={{ background: 'var(--success-bg)', color: 'var(--success)' }}>
             <Icon name="grants" />
           </div>
-          <div className="val">{fmtMoney(totalSanctioned)}</div>
-          <div className="lbl">Total Grant Sanctioned</div>
+          <div className="val">{sanctionedCount}</div>
+          <div className="lbl">Funded Startups</div>
         </div>
 
         <div className="stat-card">
           <div className="icn" style={{ background: 'rgba(16, 185, 129, 0.1)', color: 'var(--success)' }}>
             <Icon name="check" />
           </div>
-          <div className="val">{sanctionedCount} Startups</div>
-          <div className="lbl">Sanctioned Beneficiaries</div>
+          <div className="val">{applications.length - sanctionedCount}</div>
+          <div className="lbl">Not Funded</div>
         </div>
 
         <div className="stat-card">
@@ -110,7 +110,7 @@ const StartupsList = () => {
         flexWrap: 'wrap',
         gap: '12px'
       }}>
-        <div className="topbar-search" style={{ maxWidth: '340px', flex: 1, minWidth: '220px' }}>
+        <div className="topbar-search" style={{ maxWidth: '340px', flex: 1, minWidth: 'min(220px, 100%)' }}>
           <Icon name="search" />
           <input
             type="text"
@@ -167,7 +167,7 @@ const StartupsList = () => {
         <div className="startup-grid">
           {filtered.map(app => {
             const yr = getAppYear(app);
-            const isSanctioned = app.grant && app.grant.approvedAmount > 0;
+            const isSanctioned = isFunded(app);
             const r1 = app.rounds && app.rounds.r1;
             const cleanPhone = (app.phone || '').replace(/\D/g, '').slice(-10);
             const whatsAppUrl = cleanPhone ? `https://wa.me/91${cleanPhone}?text=Hello%20${encodeURIComponent(app.applicantName)},%20regarding%20your%20CED%20Grant%20Application%20(${app.applicationId}):` : null;
@@ -181,7 +181,7 @@ const StartupsList = () => {
               >
                 <div className="sc-top">
                   <div className="sc-name" style={{ fontSize: '15px', fontWeight: 800, color: 'var(--navy-900)' }}>
-                    {app.ideaName || app.applicantName}
+                    {displayIdea(app) || app.applicantName}
                   </div>
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                     <span className={`badge ${yr === '2026' ? 'badge-info' : yr === '2025' ? 'badge-warning' : 'badge-neutral'}`}>
@@ -214,11 +214,11 @@ const StartupsList = () => {
                 <div className="sc-meta" style={{ marginTop: '14px', paddingTop: '10px', borderTop: '1px solid var(--slate-100)' }}>
                   <span className="sc-stage">{stageLabel(app.stage)}</span>
                   <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '10px', color: 'var(--slate-400)', textTransform: 'uppercase', fontWeight: 700 }}>
-                      {isSanctioned ? 'Sanctioned' : 'Funding Req.'}
+                    <div style={{ fontSize: '11px', color: 'var(--slate-400)', textTransform: 'uppercase', fontWeight: 700 }}>
+                      Funding
                     </div>
-                    <strong style={{ color: isSanctioned ? 'var(--success)' : 'var(--cyan-700)', fontSize: '14px' }}>
-                      {isSanctioned ? fmtMoney(app.grant.approvedAmount) : fmtMoney(app.fundingRequested || 0)}
+                    <strong style={{ color: isSanctioned ? 'var(--success)' : 'var(--slate-500)', fontSize: '14px' }}>
+                      {isSanctioned ? 'Funded' : 'Not funded'}
                     </strong>
                   </div>
                 </div>

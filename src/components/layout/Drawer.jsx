@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../common/Icon';
-import { fmtDate, fmtMoney, stageLabel, stagePct, STAGES, STAGE_KEYS, stageIndex, todayISO, cleanAppId } from '../../services/utils';
+import { fmtDate, stageLabel, stagePct, STAGES, STAGE_KEYS, stageIndex, todayISO, cleanAppId, getTeamMembers, findTeamMembership, normalizePhone10 } from '../../services/utils';
 import { printStudentReport } from '../../services/pdfService';
-import { DOCUMENT_SPECS, getDocLink } from '../../pages/Admin/DocumentsView';
+import { isFunded, displayIdea, hasAttemptGraph, attemptTimeline } from '../../services/reportUtils';
+import { timelineChartSvg } from '../../services/chartSvg';
+import PptPanel from '../common/PptPanel';
 import { getRoundAttempts } from '../../services/dbStore';
 
 const Drawer = () => {
@@ -13,10 +15,6 @@ const Drawer = () => {
   const [copiedId, setCopiedId] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
 
-  // Document link editor state
-  const [editingDrawerDocKey, setEditingDrawerDocKey] = useState(null);
-  const [drawerDocLinkInput, setDrawerDocLinkInput] = useState('');
-
   // Phase disbursement inline editor state
   const [editingPhase, setEditingPhase] = useState(null); // 'phase1' | 'phase2' | 'phase3'
   const [phaseFormData, setPhaseFormData] = useState({
@@ -24,16 +22,6 @@ const Drawer = () => {
     releaseDate: todayISO(),
     refNumber: '',
     remarks: ''
-  });
-
-  // Bank details inline editor state
-  const [isEditingBank, setIsEditingBank] = useState(false);
-  const [bankFormData, setBankFormData] = useState({
-    accountName: '',
-    accountNumber: '',
-    bankName: '',
-    ifscCode: '',
-    branch: ''
   });
 
   // Team member add state
@@ -258,104 +246,6 @@ const Drawer = () => {
     showToast('Note deleted.', 'info');
   };
 
-  // Toggle document status (consentLetter, fundingTemplate, msmeRegistered)
-  const handleToggleDoc = (docKey) => {
-    const updatedApps = db.applications.map(a => {
-      if (a.applicationId === app.applicationId) {
-        const curData = a.data || {};
-        const newVal = !curData[docKey];
-        const newData = { ...curData, [docKey]: newVal };
-        const history = [
-          ...(a.history || []),
-          {
-            date: todayISO(),
-            time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-            user: 'Admin',
-            action: `Document ${docKey} marked as ${newVal ? 'VERIFIED' : 'PENDING'}`,
-            from: curData[docKey] ? 'Verified' : 'Pending',
-            to: newVal ? 'Verified' : 'Pending',
-            remarks: 'Updated via Drawer.'
-          }
-        ];
-        const savedApp = { ...a, data: newData, history, lastUpdated: todayISO() };
-        return savedApp;
-      }
-      return a;
-    });
-    const targetApp = updatedApps.find(a => a.applicationId === app.applicationId);
-    updateDb({ ...db, applications: updatedApps }, { syncApp: targetApp, immediate: true });
-    showToast('Document status updated.', 'success');
-  };
-
-  const handleSaveDrawerDocLink = (key) => {
-    if (!drawerDocLinkInput.trim()) return;
-    const spec = DOCUMENT_SPECS.find(d => d.key === key);
-    const specName = spec ? spec.name : key;
-    const curData = app.data || {};
-
-    const updatedApps = db.applications.map(a => {
-      if (a.applicationId === app.applicationId) {
-        return {
-          ...a,
-          [key]: drawerDocLinkInput.trim(),
-          data: {
-            ...curData,
-            [key]: drawerDocLinkInput.trim(),
-            ...(key === 'consentLetterLink' ? { consentLetter: true } : {}),
-            ...(key === 'fundingTemplateLink' ? { fundingTemplate: true } : {})
-          },
-          history: [
-            ...(a.history || []),
-            {
-              date: todayISO(),
-              time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-              user: 'Admin',
-              action: `Document Link Attached: ${specName}`,
-              from: '',
-              to: 'Drive Link',
-              remarks: drawerDocLinkInput.trim()
-            }
-          ],
-          lastUpdated: todayISO()
-        };
-      }
-      return a;
-    });
-
-    const targetApp = updatedApps.find(a => a.applicationId === app.applicationId);
-    updateDb({ ...db, applications: updatedApps }, { syncApp: targetApp, immediate: true });
-    setEditingDrawerDocKey(null);
-    setDrawerDocLinkInput('');
-    showToast(`Saved ${specName} Drive link!`, 'success');
-  };
-
-  // Save Bank Details
-  const handleSaveBank = (e) => {
-    e.preventDefault();
-    const updatedApps = db.applications.map(a => {
-      if (a.applicationId === app.applicationId) {
-        const history = [
-          ...(a.history || []),
-          {
-            date: todayISO(),
-            time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-            user: 'Admin',
-            action: 'Bank Details Updated',
-            from: '',
-            to: bankFormData.bankName,
-            remarks: `A/C: ${bankFormData.accountNumber}, IFSC: ${bankFormData.ifscCode}`
-          }
-        ];
-        return { ...a, bank: { ...bankFormData }, history, lastUpdated: todayISO() };
-      }
-      return a;
-    });
-    const targetApp = updatedApps.find(a => a.applicationId === app.applicationId);
-    updateDb({ ...db, applications: updatedApps }, { syncApp: targetApp, immediate: true });
-    setIsEditingBank(false);
-    showToast('Bank details updated successfully.', 'success');
-  };
-
   // Phase release handler
   const handleOpenPhaseEditor = (phaseKey) => {
     const pData = (app.grant && app.grant[phaseKey]) || {};
@@ -372,7 +262,7 @@ const Drawer = () => {
     e.preventDefault();
     if (!editingPhase) return;
 
-    const phaseName = editingPhase === 'phase1' ? 'Phase 1 (40%)' : editingPhase === 'phase2' ? 'Phase 2 (40%)' : 'Phase 3 (20%)';
+    const phaseName = editingPhase === 'phase1' ? 'Phase 1' : editingPhase === 'phase2' ? 'Phase 2' : 'Phase 3';
     const updatedApps = db.applications.map(a => {
       if (a.applicationId === app.applicationId) {
         const curGrant = a.grant || {};
@@ -422,8 +312,25 @@ const Drawer = () => {
   const handleAddTeamMember = (e) => {
     e.preventDefault();
     if (!newMemberData.name.trim()) return;
+    const newPhone = newMemberData.phone.replace(/\D/g, '').slice(-10);
+    if (newPhone) {
+      const ownApp = (db.applications || []).find(a => a.applicationId !== app.applicationId && normalizePhone10(a.phone) === newPhone);
+      if (ownApp) {
+        showToast(`${newPhone} already has its own application (${ownApp.applicationId}). Use Applications → select both → Merge instead.`, 'warning');
+        return;
+      }
+      if (normalizePhone10(app.phone) === newPhone || getTeamMembers(app, db.members || []).some(m => normalizePhone10(m.phone) === newPhone)) {
+        showToast('This mobile number is already in this team.', 'warning');
+        return;
+      }
+      const otherTeam = findTeamMembership(db.applications || [], db.members || [], newPhone);
+      if (otherTeam && otherTeam.app.applicationId !== app.applicationId) {
+        showToast(`${newPhone} is already a member of team ${otherTeam.app.applicationId}.`, 'warning');
+        return;
+      }
+    }
 
-    const memSeq = (db.members || []).length + 1;
+    const memSeq = Math.max(0, ...(db.members || []).map(m => parseInt(String(m.memberId || '').replace(/\D/g, ''), 10) || 0)) + 1;
     const newMem = {
       memberId: 'MEM-' + String(memSeq).padStart(3, '0'),
       fullName: newMemberData.name.trim(),
@@ -466,21 +373,45 @@ const Drawer = () => {
       ...db,
       members: [...(db.members || []), newMem],
       applications: updatedApps
-    }, { syncApp: targetApp, immediate: true });
+    }, { syncApp: targetApp, syncMembers: [newMem], immediate: true });
 
     setShowAddTeamMember(false);
     setNewMemberData({ name: '', role: 'Co-founder', phone: '', email: '', rollNo: '', dept: '' });
     showToast(`Added ${newMem.fullName} to team.`, 'success');
   };
 
+  // Remove a co-founder from this team (their sign-in is unlinked from this application)
+  const handleRemoveTeamMember = (m) => {
+    if (!window.confirm(`Remove ${m.fullName || 'this member'} from this team? They will no longer see this application when they sign in.`)) return;
+    const mPhone = normalizePhone10(m.phone);
+    const updatedMembers = (db.members || []).map(x => x.memberId === m.memberId ? { ...x, teamId: '', active: false } : x);
+    const updatedUsers = (db.users || []).map(u =>
+      (mPhone && (normalizePhone10(u.username) === mPhone || normalizePhone10(u.phone) === mPhone) && u.linkedApplicationId === app.applicationId)
+        ? { ...u, linkedApplicationId: '', linkedMemberId: '' }
+        : u
+    );
+    const updatedApps = db.applications.map(a => a.applicationId === app.applicationId ? {
+      ...a,
+      lastUpdated: new Date().toISOString(),
+      history: [...(a.history || []), {
+        date: todayISO(),
+        time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+        user: 'Admin', action: `Removed Team Member: ${m.fullName || m.memberId}`, from: 'Team', to: '', remarks: 'Removed via Admin Drawer.'
+      }]
+    } : a);
+    const targetApp = updatedApps.find(a => a.applicationId === app.applicationId);
+    const changedMember = updatedMembers.find(x => x.memberId === m.memberId);
+    const changedUsers = updatedUsers.filter((u, i) => u !== (db.users || [])[i]);
+    updateDb({ ...db, members: updatedMembers, users: updatedUsers, applications: updatedApps },
+      { syncApp: targetApp, syncMembers: [changedMember], syncUsers: changedUsers, immediate: true });
+    showToast(`Removed ${m.fullName || m.memberId} from the team.`, 'info');
+  };
+
   // Co-founders / team members
-  const teamMembers = (db.members || []).filter(m => 
-    (app.teamId && m.teamId === app.teamId && m.memberId !== app.memberId) ||
-    (m.memberId && m.memberId === app.memberId)
-  );
+  const teamMembers = getTeamMembers(app, db.members || []);
 
   const cleanPhone = (app.phone || '').replace(/\D/g, '').slice(-10);
-  const whatsAppUrl = cleanPhone ? `https://wa.me/91${cleanPhone}?text=Hello%20${encodeURIComponent(app.applicantName)},%20regarding%20your%20CED%20Grant%20Application%20(${app.applicationId})%20for%20${encodeURIComponent(app.ideaName || 'your startup')}:` : null;
+  const whatsAppUrl = cleanPhone ? `https://wa.me/91${cleanPhone}?text=Hello%20${encodeURIComponent(app.applicantName)},%20regarding%20your%20CED%20Grant%20Application%20(${app.applicationId})%20for%20${encodeURIComponent(displayIdea(app) || 'your startup')}:` : null;
 
   return (
     <div
@@ -578,7 +509,7 @@ const Drawer = () => {
 
           {/* Startup / Idea Title */}
           <h2 style={{ fontSize: '22px', fontWeight: 800, color: '#fff', marginBottom: '4px', letterSpacing: '-0.3px', wordBreak: 'break-word' }}>
-            {app.ideaName || 'Untitled Startup Idea'}
+            {displayIdea(app) || 'Untitled Startup Idea'}
           </h2>
 
           {/* Founder info subtitle */}
@@ -657,7 +588,7 @@ const Drawer = () => {
           flexWrap: 'wrap',
           gap: '12px'
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: '280px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: 'min(280px, 100%)' }}>
             <span style={{ fontSize: '11px', textTransform: 'uppercase', color: 'var(--slate-500)', fontWeight: 800 }}>
               Stage:
             </span>
@@ -671,11 +602,11 @@ const Drawer = () => {
                 <option key={s.key} value={s.key}>{s.label}</option>
               ))}
             </select>
-            <div style={{ flex: 1, minWidth: '100px' }}>
+            <div style={{ flex: 1, minWidth: 'min(100px, 100%)' }}>
               <div className="progress-track" style={{ height: '6px' }}>
                 <div className="progress-fill" style={{ width: `${stagePct(app.stage)}%` }} />
               </div>
-              <div style={{ fontSize: '10.5px', color: 'var(--slate-400)', marginTop: '2px', textAlign: 'right' }}>
+              <div style={{ fontSize: '11px', color: 'var(--slate-400)', marginTop: '2px', textAlign: 'right' }}>
                 {stagePct(app.stage)}% completed
               </div>
             </div>
@@ -702,9 +633,9 @@ const Drawer = () => {
           {[
             { id: 'overview', label: 'Overview' },
             { id: 'evaluation', label: 'Evaluations & Scores' },
-            { id: 'data', label: 'Data & Documents' },
+            { id: 'data', label: 'Pitch Deck' },
             { id: 'grant', label: 'Grant & Disbursement' },
-            { id: 'team', label: `Team (${teamMembers.length || 1})` },
+            { id: 'team', label: `Team (${teamMembers.length + 1})` },
             { id: 'history', label: `Notes & History (${(app.notes || []).length})` }
           ].map(tab => (
             <button
@@ -758,25 +689,6 @@ const Drawer = () => {
                     type="text"
                     value={editFormData.sector}
                     onChange={e => setEditFormData({ ...editFormData, sector: e.target.value })}
-                  />
-                </div>
-
-                <div className="form-field">
-                  <label>Funding Requested (₹)</label>
-                  <input
-                    type="number"
-                    value={editFormData.fundingRequested}
-                    onChange={e => setEditFormData({ ...editFormData, fundingRequested: e.target.value })}
-                  />
-                </div>
-
-                <div className="form-field span-2">
-                  <label>Pitch Deck Link / Drive URL</label>
-                  <input
-                    type="url"
-                    placeholder="https://drive.google.com/..."
-                    value={editFormData.pitchLink}
-                    onChange={e => setEditFormData({ ...editFormData, pitchLink: e.target.value })}
                   />
                 </div>
 
@@ -997,7 +909,7 @@ const Drawer = () => {
                         {isCurrent && (
                           <span
                             style={{
-                              fontSize: '9px',
+                              fontSize: '11px',
                               background: 'var(--cyan-600)',
                               color: '#fff',
                               padding: '1px 6px',
@@ -1014,7 +926,7 @@ const Drawer = () => {
                         {isCompleted && (
                           <span
                             style={{
-                              fontSize: '9.5px',
+                              fontSize: '11px',
                               color: 'var(--success)',
                               fontWeight: 700,
                               display: 'inline-block',
@@ -1033,15 +945,15 @@ const Drawer = () => {
               {/* Quick Metrics Bar */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px', marginBottom: '20px' }}>
                 <div className="stat-card" style={{ padding: '12px 14px' }}>
-                  <div className="val" style={{ fontSize: '16px' }}>{fmtMoney(app.fundingRequested)}</div>
-                  <div className="lbl" style={{ fontSize: '11px' }}>Requested</div>
+                  <div className="val" style={{ fontSize: '14px' }}>{stageLabel(app.stage)}</div>
+                  <div className="lbl" style={{ fontSize: '11px' }}>Stage</div>
                 </div>
 
                 <div className="stat-card" style={{ padding: '12px 14px' }}>
-                  <div className="val" style={{ fontSize: '16px', color: app.grant?.approvedAmount > 0 ? 'var(--success)' : 'var(--slate-400)' }}>
-                    {app.grant?.approvedAmount > 0 ? fmtMoney(app.grant.approvedAmount) : 'Pending'}
+                  <div className="val" style={{ fontSize: '16px', color: isFunded(app) ? 'var(--success)' : 'var(--slate-400)' }}>
+                    {isFunded(app) ? 'Funded' : 'Not funded'}
                   </div>
-                  <div className="lbl" style={{ fontSize: '11px' }}>Sanctioned</div>
+                  <div className="lbl" style={{ fontSize: '11px' }}>Funding</div>
                 </div>
 
                 <div className="stat-card" style={{ padding: '12px 14px' }}>
@@ -1084,13 +996,6 @@ const Drawer = () => {
 
                   <div>
                     <span style={{ color: 'var(--slate-400)', display: 'block', fontSize: '11.5px', textTransform: 'uppercase', fontWeight: 700 }}>
-                      Grant Funding Requested
-                    </span>
-                    <strong style={{ color: 'var(--cyan-700)', fontSize: '14px' }}>{fmtMoney(app.fundingRequested)}</strong>
-                  </div>
-
-                  <div>
-                    <span style={{ color: 'var(--slate-400)', display: 'block', fontSize: '11.5px', textTransform: 'uppercase', fontWeight: 700 }}>
                       Startup Registered
                     </span>
                     <strong style={{ color: 'var(--slate-800)' }}>
@@ -1108,32 +1013,12 @@ const Drawer = () => {
                   </div>
                 </div>
 
-                {/* Pitch Deck Link */}
-                <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--slate-100)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
-                  <div>
-                    <span style={{ color: 'var(--slate-400)', display: 'block', fontSize: '11px', textTransform: 'uppercase', fontWeight: 700 }}>
-                      Pitch Deck / Presentation
-                    </span>
-                    <span style={{ fontSize: '13px', color: 'var(--slate-600)' }}>
-                      {app.pitchLink ? app.pitchLink.slice(0, 45) + '...' : 'No pitch deck link uploaded yet.'}
-                    </span>
-                  </div>
-
-                  {app.pitchLink ? (
-                    <a
-                      href={app.pitchLink}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn btn-secondary btn-sm"
-                      style={{ textDecoration: 'none' }}
-                    >
-                      <Icon name="externalLink" size={13} /> Open Pitch Deck ↗
-                    </a>
-                  ) : (
-                    <button className="btn btn-secondary btn-sm" onClick={initEditForm}>
-                      <Icon name="plus" size={13} /> Add Pitch Link
-                    </button>
-                  )}
+                {/* Pitch Deck (from Drive) */}
+                <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--slate-100)' }}>
+                  <span style={{ color: 'var(--slate-400)', display: 'block', fontSize: '11px', textTransform: 'uppercase', fontWeight: 700, marginBottom: '6px' }}>
+                    Pitch Deck
+                  </span>
+                  <PptPanel app={app} compact />
                 </div>
               </div>
 
@@ -1232,6 +1117,13 @@ const Drawer = () => {
                 </button>
               </div>
 
+              {hasAttemptGraph(app) && (
+                <div className="card" style={{ padding: '16px 20px', marginBottom: '18px', background: '#fff' }}>
+                  <h4 style={{ fontSize: '14.5px', margin: '0 0 6px', color: 'var(--navy-900)' }}>Marks across attempts</h4>
+                  <div dangerouslySetInnerHTML={{ __html: timelineChartSvg(attemptTimeline(app)) }} />
+                </div>
+              )}
+
               {/* Round 1 Evaluation Card with Attempts Breakdown */}
               <div className="card" style={{ padding: '20px', marginBottom: '18px', background: '#fff' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '14px' }}>
@@ -1295,7 +1187,7 @@ const Drawer = () => {
                                   Attempt #{att.attemptNumber || (idx + 1)}
                                 </strong>
                                 {idx === r1Attempts.length - 1 && (
-                                  <span style={{ fontSize: '10px', background: 'var(--cyan-700)', color: '#fff', padding: '1px 6px', borderRadius: '4px', fontWeight: 700 }}>
+                                  <span style={{ fontSize: '11px', background: 'var(--cyan-700)', color: '#fff', padding: '1px 6px', borderRadius: '4px', fontWeight: 700 }}>
                                     LATEST
                                   </span>
                                 )}
@@ -1307,7 +1199,7 @@ const Drawer = () => {
                                 <span style={{ fontWeight: 800, fontSize: '13.5px', color: 'var(--cyan-700)' }}>
                                   {att.scoreOutOf10}/10 <span style={{ fontSize: '11px', color: 'var(--slate-500)', fontWeight: 400 }}>({att.total || 0}/100)</span>
                                 </span>
-                                <span className={`badge ${att.outcome === 'selected' ? 'badge-success' : att.outcome === 'rejected' ? 'badge-danger' : 'badge-warning'}`} style={{ fontSize: '10px' }}>
+                                <span className={`badge ${att.outcome === 'selected' ? 'badge-success' : att.outcome === 'rejected' ? 'badge-danger' : 'badge-warning'}`} style={{ fontSize: '11px' }}>
                                   {att.outcome || 'Pending'}
                                 </span>
                               </div>
@@ -1405,7 +1297,7 @@ const Drawer = () => {
                                   Attempt #{att.attemptNumber || (idx + 1)}
                                 </strong>
                                 {idx === r2Attempts.length - 1 && (
-                                  <span style={{ fontSize: '10px', background: 'var(--violet)', color: '#fff', padding: '1px 6px', borderRadius: '4px', fontWeight: 700 }}>
+                                  <span style={{ fontSize: '11px', background: 'var(--violet)', color: '#fff', padding: '1px 6px', borderRadius: '4px', fontWeight: 700 }}>
                                     LATEST
                                   </span>
                                 )}
@@ -1417,7 +1309,7 @@ const Drawer = () => {
                                 <span style={{ fontWeight: 800, fontSize: '13.5px', color: 'var(--violet)' }}>
                                   {att.scoreOutOf10}/10 <span style={{ fontSize: '11px', color: 'var(--slate-500)', fontWeight: 400 }}>({att.total || 0}/100)</span>
                                 </span>
-                                <span className={`badge ${att.outcome === 'selected' ? 'badge-success' : att.outcome === 'rejected' ? 'badge-danger' : 'badge-warning'}`} style={{ fontSize: '10px' }}>
+                                <span className={`badge ${att.outcome === 'selected' ? 'badge-success' : att.outcome === 'rejected' ? 'badge-danger' : 'badge-warning'}`} style={{ fontSize: '11px' }}>
                                   {att.outcome || 'Pending'}
                                 </span>
                               </div>
@@ -1454,453 +1346,60 @@ const Drawer = () => {
             </div>
           )}
 
-          {/* ═════════ TAB 3: DATA & DOCUMENTS ═════════ */}
+          {/* ═════════ TAB 3: PITCH DECK ═════════ */}
           {activeTab === 'data' && (
-            <div>
-              {/* Compliance & Document Checklist Card */}
-              <div className="card" style={{ padding: '20px', marginBottom: '20px', background: '#fff' }}>
-                <h4 style={{ fontSize: '15px', marginBottom: '4px', color: 'var(--navy-900)' }}>
-                  Mandatory Documents &amp; Verification Checklist
-                </h4>
-                <p style={{ fontSize: '12.5px', color: 'var(--slate-500)', marginBottom: '16px' }}>
-                  Verify that all required documents and registrations have been verified by CED Programme Office.
-                </p>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  {/* Consent Letter */}
-                  <div style={{
-                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                    padding: '12px 16px', background: 'var(--slate-50)', borderRadius: '8px', border: '1px solid var(--slate-200)'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                      <div style={{
-                        width: '32px', height: '32px', borderRadius: '6px',
-                        background: app.data?.consentLetter ? 'var(--success-bg)' : 'var(--slate-200)',
-                        color: app.data?.consentLetter ? 'var(--success)' : 'var(--slate-500)',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center'
-                      }}>
-                        <Icon name={app.data?.consentLetter ? "check" : "file"} size={16} />
-                      </div>
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: '13.5px', color: 'var(--slate-800)' }}>
-                          Student &amp; College Consent Letter
-                        </div>
-                        <div style={{ fontSize: '11.5px', color: 'var(--slate-400)' }}>
-                          Signed by Principal / HOD with institutional seal
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      className={`btn btn-xs ${app.data?.consentLetter ? 'btn-success' : 'btn-secondary'}`}
-                      onClick={() => handleToggleDoc('consentLetter')}
-                    >
-                      {app.data?.consentLetter ? '✓ Verified' : 'Mark Verified'}
-                    </button>
-                  </div>
-
-                  {/* Funding Application Template */}
-                  <div style={{
-                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                    padding: '12px 16px', background: 'var(--slate-50)', borderRadius: '8px', border: '1px solid var(--slate-200)'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                      <div style={{
-                        width: '32px', height: '32px', borderRadius: '6px',
-                        background: app.data?.fundingTemplate ? 'var(--success-bg)' : 'var(--slate-200)',
-                        color: app.data?.fundingTemplate ? 'var(--success)' : 'var(--slate-500)',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center'
-                      }}>
-                        <Icon name={app.data?.fundingTemplate ? "check" : "file"} size={16} />
-                      </div>
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: '13.5px', color: 'var(--slate-800)' }}>
-                          Funding Application Detailed Budget Template
-                        </div>
-                        <div style={{ fontSize: '11.5px', color: 'var(--slate-400)' }}>
-                          Line-item budget and expenditure plan
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      className={`btn btn-xs ${app.data?.fundingTemplate ? 'btn-success' : 'btn-secondary'}`}
-                      onClick={() => handleToggleDoc('fundingTemplate')}
-                    >
-                      {app.data?.fundingTemplate ? '✓ Submitted' : 'Mark Submitted'}
-                    </button>
-                  </div>
-
-                  {/* MSME Udyam Registration */}
-                  <div style={{
-                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                    padding: '12px 16px', background: 'var(--slate-50)', borderRadius: '8px', border: '1px solid var(--slate-200)'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                      <div style={{
-                        width: '32px', height: '32px', borderRadius: '6px',
-                        background: (app.data?.msmeNumber || app.registration?.udyamNumber) ? 'var(--success-bg)' : 'var(--slate-200)',
-                        color: (app.data?.msmeNumber || app.registration?.udyamNumber) ? 'var(--success)' : 'var(--slate-500)',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center'
-                      }}>
-                        <Icon name="check" size={16} />
-                      </div>
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: '13.5px', color: 'var(--slate-800)' }}>
-                          MSME Udyam Certificate
-                        </div>
-                        <div style={{ fontSize: '11.5px', color: 'var(--slate-500)', fontFamily: 'var(--font-mono)' }}>
-                          {app.data?.msmeNumber || app.registration?.udyamNumber || 'No Udyam number registered'}
-                        </div>
-                      </div>
-                    </div>
-
-                    <button className="btn btn-secondary btn-xs" onClick={initEditForm}>
-                      <Icon name="edit" size={12} /> Edit Udyam No.
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Bank Account Details for Disbursement Card */}
-              <div className="card" style={{ padding: '20px', marginBottom: '20px', background: '#fff' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-                  <h4 style={{ fontSize: '15px', margin: 0, color: 'var(--navy-900)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Icon name="bank" size={17} /> Bank Account for Grant Disbursal
-                  </h4>
-
-                  {!isEditingBank && (
-                    <button
-                      className="btn btn-secondary btn-xs"
-                      onClick={() => {
-                        setBankFormData({
-                          accountName: app.bank?.accountName || app.applicantName || '',
-                          accountNumber: app.bank?.accountNumber || '',
-                          bankName: app.bank?.bankName || '',
-                          ifscCode: app.bank?.ifscCode || '',
-                          branch: app.bank?.branch || ''
-                        });
-                        setIsEditingBank(true);
-                      }}
-                    >
-                      <Icon name="edit" size={12} /> Edit Bank Details
-                    </button>
-                  )}
-                </div>
-
-                {isEditingBank ? (
-                  <form onSubmit={handleSaveBank} style={{ background: 'var(--slate-50)', padding: '16px', borderRadius: '8px', border: '1px solid var(--slate-200)' }}>
-                    <div className="form-grid" style={{ marginBottom: '14px' }}>
-                      <div className="form-field span-2">
-                        <label>Account Holder Name</label>
-                        <input
-                          type="text"
-                          required
-                          value={bankFormData.accountName}
-                          onChange={e => setBankFormData({ ...bankFormData, accountName: e.target.value })}
-                        />
-                      </div>
-                      <div className="form-field">
-                        <label>Account Number</label>
-                        <input
-                          type="text"
-                          required
-                          value={bankFormData.accountNumber}
-                          onChange={e => setBankFormData({ ...bankFormData, accountNumber: e.target.value })}
-                        />
-                      </div>
-                      <div className="form-field">
-                        <label>IFSC Code</label>
-                        <input
-                          type="text"
-                          required
-                          placeholder="e.g. SBIN0000800"
-                          value={bankFormData.ifscCode}
-                          onChange={e => setBankFormData({ ...bankFormData, ifscCode: e.target.value.toUpperCase() })}
-                        />
-                      </div>
-                      <div className="form-field">
-                        <label>Bank Name</label>
-                        <input
-                          type="text"
-                          placeholder="e.g. State Bank of India"
-                          value={bankFormData.bankName}
-                          onChange={e => setBankFormData({ ...bankFormData, bankName: e.target.value })}
-                        />
-                      </div>
-                      <div className="form-field">
-                        <label>Branch</label>
-                        <input
-                          type="text"
-                          placeholder="e.g. Anna University Branch"
-                          value={bankFormData.branch}
-                          onChange={e => setBankFormData({ ...bankFormData, branch: e.target.value })}
-                        />
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setIsEditingBank(false)}>
-                        Cancel
-                      </button>
-                      <button type="submit" className="btn btn-primary btn-sm">
-                        <Icon name="save" size={13} /> Save Bank Details
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '14px', fontSize: '13px' }}>
-                    <div>
-                      <span style={{ color: 'var(--slate-400)', display: 'block', fontSize: '11px', textTransform: 'uppercase', fontWeight: 700 }}>
-                        Beneficiary Name
-                      </span>
-                      <strong style={{ color: 'var(--slate-800)' }}>
-                        {app.bank?.accountName || app.applicantName}
-                      </strong>
-                    </div>
-
-                    <div>
-                      <span style={{ color: 'var(--slate-400)', display: 'block', fontSize: '11px', textTransform: 'uppercase', fontWeight: 700 }}>
-                        Account Number
-                      </span>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>
-                        {app.bank?.accountNumber || 'Not Provided'}
-                      </span>
-                    </div>
-
-                    <div>
-                      <span style={{ color: 'var(--slate-400)', display: 'block', fontSize: '11px', textTransform: 'uppercase', fontWeight: 700 }}>
-                        Bank Name &amp; Branch
-                      </span>
-                      <span>
-                        {app.bank?.bankName ? `${app.bank.bankName} (${app.bank.branch || 'Main'})` : 'Not Provided'}
-                      </span>
-                    </div>
-
-                    <div>
-                      <span style={{ color: 'var(--slate-400)', display: 'block', fontSize: '11px', textTransform: 'uppercase', fontWeight: 700 }}>
-                        IFSC Code
-                      </span>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--cyan-700)' }}>
-                        {app.bank?.ifscCode || 'Not Provided'}
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Attached Specific Drive Links Card */}
-              <div className="card" style={{ padding: '20px', marginBottom: '20px', background: '#fff' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-                  <div>
-                    <h4 style={{ fontSize: '15px', margin: 0, color: 'var(--navy-900)' }}>
-                      Specific Google Drive / Cloud Document Links
-                    </h4>
-                    <div style={{ fontSize: '11.5px', color: 'var(--slate-400)', marginTop: '2px' }}>
-                      All specific document links attached to this startup application
-                    </div>
-                  </div>
-                </div>
-
-                {/* Inline Doc Link Editor */}
-                {editingDrawerDocKey && (
-                  <div style={{
-                    background: 'var(--cyan-50)',
-                    border: '1.5px solid var(--cyan-500)',
-                    padding: '14px',
-                    borderRadius: '8px',
-                    marginBottom: '16px'
-                  }}>
-                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--navy-900)', marginBottom: '6px' }}>
-                      Attach Link for: {DOCUMENT_SPECS.find(d => d.key === editingDrawerDocKey)?.name}
-                    </div>
-                    <div style={{ display: 'flex', gap: '8px' }}>
-                      <input
-                        type="url"
-                        placeholder="https://drive.google.com/file/d/.../view"
-                        value={drawerDocLinkInput}
-                        onChange={e => setDrawerDocLinkInput(e.target.value)}
-                        style={{ flex: 1, padding: '8px 10px', borderRadius: '6px', border: '1px solid var(--slate-300)', fontSize: '12.5px' }}
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-xs"
-                        onClick={() => { setEditingDrawerDocKey(null); setDrawerDocLinkInput(''); }}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-xs"
-                        onClick={() => handleSaveDrawerDocLink(editingDrawerDocKey)}
-                      >
-                        <Icon name="save" size={12} /> Save
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  {DOCUMENT_SPECS.map(spec => {
-                    const link = getDocLink(app, spec.key);
-                    const isAttached = Boolean(link);
-
-                    return (
-                      <div
-                        key={spec.key}
-                        style={{
-                          padding: '12px 14px',
-                          borderRadius: '8px',
-                          background: isAttached ? '#f8fafc' : '#fff',
-                          border: isAttached ? '1px solid var(--slate-200)' : '1px dashed var(--slate-300)',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          flexWrap: 'wrap',
-                          gap: '10px'
-                        }}
-                      >
-                        <div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <strong style={{ fontSize: '13px', color: 'var(--navy-900)' }}>
-                              {spec.name}
-                            </strong>
-                            <span className={`badge ${isAttached ? 'badge-success' : 'badge-neutral'}`} style={{ fontSize: '10px' }}>
-                              {isAttached ? '✓ ATTACHED' : 'PENDING'}
-                            </span>
-                          </div>
-                          <div style={{ fontSize: '11px', color: 'var(--slate-400)', marginTop: '2px' }}>
-                            {spec.desc}
-                          </div>
-                        </div>
-
-                        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                          {isAttached ? (
-                            <>
-                              <a
-                                href={link}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="btn btn-secondary btn-xs"
-                                style={{
-                                  color: 'var(--cyan-700)',
-                                  textDecoration: 'none',
-                                  fontWeight: 700,
-                                  fontSize: '11.5px',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px'
-                                }}
-                              >
-                                <Icon name="externalLink" size={12} /> Open Link ↗
-                              </a>
-                              <button
-                                type="button"
-                                className="btn btn-xs"
-                                style={{ background: 'none', border: 'none', color: 'var(--slate-400)', cursor: 'pointer' }}
-                                onClick={() => {
-                                  navigator.clipboard?.writeText(link);
-                                  showToast(`Copied ${spec.shortName} link to clipboard`, 'info');
-                                }}
-                                title="Copy Link"
-                              >
-                                <Icon name="copy" size={13} />
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-xs"
-                                style={{ fontSize: '11px', padding: '3px 8px' }}
-                                onClick={() => {
-                                  setEditingDrawerDocKey(spec.key);
-                                  setDrawerDocLinkInput(link);
-                                }}
-                              >
-                                Edit
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-xs"
-                              style={{ fontSize: '11.5px', padding: '3px 10px' }}
-                              onClick={() => {
-                                setEditingDrawerDocKey(spec.key);
-                                setDrawerDocLinkInput('');
-                              }}
-                            >
-                              + Attach Link
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+            <div className="card" style={{ padding: '20px', marginBottom: '20px', background: '#fff' }}>
+              <h4 style={{ fontSize: '15px', marginBottom: '4px', color: 'var(--navy-900)' }}>Pitch Deck</h4>
+              <p style={{ fontSize: '12.5px', color: 'var(--slate-500)', marginBottom: '14px' }}>
+                Uploaded by the student. Files are kept in the CED Google Drive folder for {app.applicationId}.
+              </p>
+              <PptPanel app={app} canUpload />
             </div>
           )}
 
           {/* ═════════ TAB 4: GRANT & DISBURSEMENT ═════════ */}
           {activeTab === 'grant' && (
             <div>
-              {/* Grant Sanction Status Card */}
+              {/* Funding Approval Status Card */}
               <div className="card" style={{ padding: '20px', marginBottom: '20px', background: '#fff' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
                   <h4 style={{ fontSize: '15px', margin: 0, color: 'var(--navy-900)' }}>
-                    CED Grant Sanction Status
+                    CED Funding Approval Status
                   </h4>
                   <button className="btn btn-primary btn-sm" onClick={() => openModal('sanctionGrant', { app })}>
-                    <Icon name="edit" size={13} /> {app.grant?.approvedAmount > 0 ? 'Edit Grant Sanction' : 'Record Grant Sanction'}
+                    <Icon name="edit" size={13} /> {isFunded(app) ? 'Edit Funding' : 'Mark as Funded'}
                   </button>
                 </div>
 
-                {app.grant && app.grant.approvedAmount > 0 ? (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '14px', fontSize: '13px' }}>
+                {isFunded(app) ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '14px', fontSize: '13px' }}>
                     <div>
                       <span style={{ color: 'var(--slate-400)', display: 'block', fontSize: '11px', textTransform: 'uppercase', fontWeight: 700 }}>
-                        Sanction Letter No.
+                        Approval Date
                       </span>
-                      <strong style={{ fontFamily: 'var(--font-mono)', color: 'var(--navy-900)', fontSize: '13.5px' }}>
-                        {app.grant.sanctionLetterNo || 'CED/IVP/2026/01'}
-                      </strong>
-                    </div>
-
-                    <div>
-                      <span style={{ color: 'var(--slate-400)', display: 'block', fontSize: '11px', textTransform: 'uppercase', fontWeight: 700 }}>
-                        Sanction Approval Date
-                      </span>
-                      <strong>{fmtDate(app.grant.approvalDate)}</strong>
-                    </div>
-
-                    <div>
-                      <span style={{ color: 'var(--slate-400)', display: 'block', fontSize: '11px', textTransform: 'uppercase', fontWeight: 700 }}>
-                        Total Sanctioned Grant
-                      </span>
-                      <strong style={{ color: 'var(--success)', fontSize: '18px', fontWeight: 800 }}>
-                        {fmtMoney(app.grant.approvedAmount)}
-                      </strong>
+                      <strong>{app.grant?.approvalDate ? fmtDate(app.grant.approvalDate) : '—'}</strong>
                     </div>
                   </div>
                 ) : (
                   <div style={{ color: 'var(--slate-500)', fontSize: '13.5px', background: 'var(--slate-50)', padding: '16px', borderRadius: '8px', border: '1px solid var(--slate-200)' }}>
-                    Grant has not been sanctioned yet for this startup. Click <strong>Record Grant Sanction</strong> above to enter Sanction Letter Number and sanction up to ₹3,00,000.
+                    Funding has not been approved yet for this startup. Click <strong>Mark as Funded</strong> above once funding is approved.
                   </div>
                 )}
               </div>
 
               {/* 3 Grant Release Phases */}
               <h4 style={{ fontSize: '14.5px', marginBottom: '12px', color: 'var(--navy-900)' }}>
-                3-Phase Grant Releases
+                3-Phase Releases
               </h4>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', marginBottom: '20px' }}>
                 {[
-                  { key: 'phase1', name: 'Phase 1: Initial Release (40%)', pct: 0.4 },
-                  { key: 'phase2', name: 'Phase 2: Mid-term Release (40%)', pct: 0.4 },
-                  { key: 'phase3', name: 'Phase 3: Final Release (20%)', pct: 0.2 }
-                ].map(({ key, name, pct }) => {
+                  { key: 'phase1', name: 'Phase 1: Initial Release' },
+                  { key: 'phase2', name: 'Phase 2: Mid-term Release' },
+                  { key: 'phase3', name: 'Phase 3: Final Release' }
+                ].map(({ key, name }) => {
                   const pData = (app.grant && app.grant[key]) || {};
                   const isReleased = pData.status === 'released';
-                  const amount = pData.amount || Math.round((app.grant?.approvedAmount || 0) * pct);
 
                   return (
                     <div key={key} className="card" style={{ padding: '18px', background: '#fff', borderLeft: `4px solid ${isReleased ? 'var(--success)' : 'var(--warning)'}` }}>
@@ -1909,21 +1408,18 @@ const Drawer = () => {
                           <div style={{ fontWeight: 800, fontSize: '14.5px', color: 'var(--navy-900)' }}>
                             {name}
                           </div>
-                          <div style={{ fontSize: '18px', fontWeight: 800, color: isReleased ? 'var(--success)' : 'var(--slate-700)', marginTop: '2px' }}>
-                            {fmtMoney(amount)}
-                          </div>
                         </div>
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                           <span className={`badge ${isReleased ? 'badge-success' : 'badge-warning'}`} style={{ fontSize: '12px', padding: '4px 10px' }}>
-                            {isReleased ? '✓ RELEASED' : 'PENDING DISBURSEMENT'}
+                            {isReleased ? '✓ RELEASED' : 'PENDING RELEASE'}
                           </span>
 
                           <button
                             className="btn btn-secondary btn-sm"
                             onClick={() => handleOpenPhaseEditor(key)}
                           >
-                            <Icon name="edit" size={13} /> {isReleased ? 'Update Ref / UTR' : 'Disburse Grant'}
+                            <Icon name="edit" size={13} /> {isReleased ? 'Update Ref / UTR' : 'Mark Released'}
                           </button>
                         </div>
                       </div>
@@ -1936,7 +1432,7 @@ const Drawer = () => {
                           </div>
                           {pData.refNumber && (
                             <div>
-                              <span style={{ color: 'var(--slate-400)' }}>UTR / Bank Ref: </span>
+                              <span style={{ color: 'var(--slate-400)' }}>Reference: </span>
                               <strong style={{ fontFamily: 'var(--font-mono)' }}>{pData.refNumber}</strong>
                             </div>
                           )}
@@ -1957,7 +1453,7 @@ const Drawer = () => {
               {editingPhase && (
                 <div className="card" style={{ padding: '20px', border: '2px solid var(--cyan-600)', background: '#fff', marginBottom: '20px' }}>
                   <h4 style={{ fontSize: '15px', marginBottom: '12px', color: 'var(--navy-900)' }}>
-                    Record / Update {editingPhase === 'phase1' ? 'Phase 1 (40%)' : editingPhase === 'phase2' ? 'Phase 2 (40%)' : 'Phase 3 (20%)'} Disbursement
+                    Record / Update {editingPhase === 'phase1' ? 'Phase 1' : editingPhase === 'phase2' ? 'Phase 2' : 'Phase 3'} Disbursement
                   </h4>
 
                   <form onSubmit={handleSavePhaseDisbursement}>
@@ -1983,10 +1479,10 @@ const Drawer = () => {
                       </div>
 
                       <div className="form-field span-2">
-                        <label>Bank UTR / Transaction Reference Number</label>
+                        <label>Reference Number</label>
                         <input
                           type="text"
-                          placeholder="e.g. SBIN-UTR-20261017-00129"
+                          placeholder="e.g. REF-20261017-001"
                           value={phaseFormData.refNumber}
                           onChange={e => setPhaseFormData({ ...phaseFormData, refNumber: e.target.value })}
                         />
@@ -2023,7 +1519,7 @@ const Drawer = () => {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
                 <div>
                   <h4 style={{ fontSize: '15px', margin: 0, color: 'var(--navy-900)' }}>
-                    Founder &amp; Team Members ({teamMembers.length || 1})
+                    Founder &amp; Team Members ({teamMembers.length + 1})
                   </h4>
                   <div style={{ fontSize: '12px', color: 'var(--slate-400)' }}>
                     Team ID: {app.teamId || app.applicationId}
@@ -2118,7 +1614,7 @@ const Drawer = () => {
                     <span className="badge badge-info">LEAD FOUNDER</span>
                   </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', marginTop: '14px', fontSize: '12.5px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(160px, 100%), 1fr))', gap: '10px', marginTop: '14px', fontSize: '12.5px', wordBreak: 'break-word' }}>
                     <div><span style={{ color: 'var(--slate-400)' }}>Phone:</span> <strong>{app.phone}</strong></div>
                     <div><span style={{ color: 'var(--slate-400)' }}>Email:</span> <strong>{app.email || '—'}</strong></div>
                     <div><span style={{ color: 'var(--slate-400)' }}>Dept:</span> <strong>{app.department || '—'}</strong></div>
@@ -2126,7 +1622,7 @@ const Drawer = () => {
                 </div>
 
                 {/* Other members */}
-                {teamMembers.filter(m => m.fullName !== app.applicantName).map(m => (
+                {teamMembers.map(m => (
                   <div key={m.memberId} className="card" style={{ padding: '16px', background: '#fff' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
@@ -2143,10 +1639,15 @@ const Drawer = () => {
                           <div style={{ fontSize: '12px', color: 'var(--slate-500)' }}>{m.role || 'Co-founder'}</div>
                         </div>
                       </div>
-                      <span className="badge badge-neutral">{m.memberId}</span>
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                        <span className="badge badge-neutral">{m.memberId}</span>
+                        <button type="button" className="btn btn-secondary btn-xs" style={{ color: 'var(--danger)' }} onClick={() => handleRemoveTeamMember(m)}>
+                          Remove
+                        </button>
+                      </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', marginTop: '12px', fontSize: '12.5px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(160px, 100%), 1fr))', gap: '10px', marginTop: '12px', fontSize: '12.5px', wordBreak: 'break-word' }}>
                       <div><span style={{ color: 'var(--slate-400)' }}>Phone:</span> <strong>{m.phone || '—'}</strong></div>
                       <div><span style={{ color: 'var(--slate-400)' }}>Email:</span> <strong>{m.email || '—'}</strong></div>
                       <div><span style={{ color: 'var(--slate-400)' }}>Dept:</span> <strong>{m.department || '—'}</strong></div>

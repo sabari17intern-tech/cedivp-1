@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../../components/common/Icon';
-import { SECTORS, todayISO, resolveStudentApplication } from '../../services/utils';
-import { STUDENT_DOCUMENT_SPECS, getDocLink } from '../Admin/DocumentsView';
+import { SECTORS, todayISO, resolveStudentApplication, findTeamMembership, normalizePhone10 } from '../../services/utils';
 
 const isPlaceholderName = (val) => {
   if (!val) return true;
@@ -18,20 +17,30 @@ const MyDetails = () => {
   const { db, updateDb, currentUser, setCurrentUser, ensureStudentApplication, showToast } = useAuth();
   const applications = db.applications || [];
 
-  const app = resolveStudentApplication(applications, currentUser);
+  const app = resolveStudentApplication(applications, currentUser, db.members || []);
+
+  // A co-founder added under a team signs in with their own phone. Their personal details live in
+  // their member record — never overwrite the team leader's name/phone on the application.
+  const myPhone = normalizePhone10(currentUser?.phone) || normalizePhone10(currentUser?.username);
+  const teamMember = (app && myPhone && normalizePhone10(app.phone) !== myPhone)
+    ? (findTeamMembership(applications, db.members || [], myPhone)?.member || null)
+    : null;
+  const personalSource = teamMember
+    ? { applicantName: teamMember.fullName, phone: teamMember.phone, email: teamMember.email, gender: teamMember.gender, dob: teamMember.dob, caste: teamMember.caste, district: teamMember.district, address: teamMember.address }
+    : app;
 
   const [activeTab, setActiveTab] = useState('personal');
 
   // Personal state
   const [personalData, setPersonalData] = useState({
-    name: app ? getCleanName(app.applicantName) : '',
-    phone: app ? app.phone || '' : '',
-    email: app ? app.email || '' : '',
-    gender: app ? app.gender || '' : '',
-    dob: app ? app.dob || '' : '',
-    caste: app ? app.caste || '' : '',
-    district: app ? app.district || '' : '',
-    address: app ? app.address || '' : ''
+    name: personalSource ? getCleanName(personalSource.applicantName) : '',
+    phone: personalSource ? personalSource.phone || '' : '',
+    email: personalSource ? personalSource.email || '' : '',
+    gender: personalSource ? personalSource.gender || '' : '',
+    dob: personalSource ? personalSource.dob || '' : '',
+    caste: personalSource ? personalSource.caste || '' : '',
+    district: personalSource ? personalSource.district || '' : '',
+    address: personalSource ? personalSource.address || '' : ''
   });
 
   // Academic state
@@ -60,27 +69,20 @@ const MyDetails = () => {
   });
 
   // Drive Links state
-  const [docLinks, setDocLinks] = useState({
-    pitchLink: app ? getDocLink(app, 'pitchLink') : '',
-    consentLetterLink: app ? getDocLink(app, 'consentLetterLink') : '',
-    fundingTemplateLink: app ? getDocLink(app, 'fundingTemplateLink') : '',
-    udyamCertLink: app ? getDocLink(app, 'udyamCertLink') : '',
-    bankProofLink: app ? getDocLink(app, 'bankProofLink') : '',
-    prototypeLink: app ? getDocLink(app, 'prototypeLink') : ''
-  });
 
   // Keep form states synchronized with latest database record
   useEffect(() => {
     if (!app) return;
+    const src = personalSource || app;
     setPersonalData({
-      name: getCleanName(app.applicantName),
-      phone: app.phone || '',
-      email: app.email || '',
-      gender: app.gender || '',
-      dob: app.dob || '',
-      caste: app.caste || '',
-      district: app.district || '',
-      address: app.address || ''
+      name: getCleanName(src.applicantName),
+      phone: src.phone || '',
+      email: src.email || '',
+      gender: src.gender || '',
+      dob: src.dob || '',
+      caste: src.caste || '',
+      district: src.district || '',
+      address: src.address || ''
     });
     setAcademicData({
       college: app.college || '',
@@ -101,15 +103,7 @@ const MyDetails = () => {
       gstNumber: (app.registration && app.registration.gstNumber) || '',
       panNumber: (app.registration && app.registration.panNumber) || ''
     });
-    setDocLinks({
-      pitchLink: getDocLink(app, 'pitchLink') || '',
-      consentLetterLink: getDocLink(app, 'consentLetterLink') || '',
-      fundingTemplateLink: getDocLink(app, 'fundingTemplateLink') || '',
-      udyamCertLink: getDocLink(app, 'udyamCertLink') || '',
-      bankProofLink: getDocLink(app, 'bankProofLink') || '',
-      prototypeLink: getDocLink(app, 'prototypeLink') || ''
-    });
-  }, [app?.applicationId, app?.lastUpdated]);
+  }, [app?.applicationId, app?.lastUpdated, teamMember?.memberId, teamMember?.fullName, teamMember?.email]);
 
   if (!app) {
     return (
@@ -250,6 +244,32 @@ const MyDetails = () => {
       return;
     }
     const clean = personalData.phone.replace(/\D/g, '').slice(-10);
+    if (teamMember) {
+      // Co-founder: update only their own member record and account (phone stays as their sign-in).
+      const updatedMembers = (db.members || []).map(m => m.memberId === teamMember.memberId ? {
+        ...m,
+        fullName: trimmedName,
+        email: personalData.email.trim(),
+        gender: personalData.gender,
+        dob: personalData.dob,
+        caste: personalData.caste,
+        district: personalData.district,
+        address: personalData.address
+      } : m);
+      const updatedUsers = (db.users || []).map(u =>
+        normalizePhone10(u.username) === myPhone || normalizePhone10(u.phone) === myPhone
+          ? { ...u, name: trimmedName, email: personalData.email.trim() || u.email || '' }
+          : u
+      );
+      if (currentUser) {
+        const updatedCurr = { ...currentUser, name: trimmedName };
+        setCurrentUser?.(updatedCurr);
+        try { localStorage.setItem('ced_user_session', JSON.stringify(updatedCurr)); } catch (e) {}
+      }
+      updateDb({ ...db, members: updatedMembers, users: updatedUsers }, { immediate: true });
+      showToast('Your personal details were saved.', 'success');
+      return;
+    }
     saveApplicationSection({
       applicantName: trimmedName,
       phone: clean || personalData.phone,
@@ -304,30 +324,6 @@ const MyDetails = () => {
     }, 'Registration & MSME Details');
   };
 
-  const handleSaveDriveLinks = (e) => {
-    e.preventDefault();
-    const curData = app.data || {};
-    saveApplicationSection({
-      pitchLink: docLinks.pitchLink.trim(),
-      consentLetterLink: docLinks.consentLetterLink.trim(),
-      fundingTemplateLink: docLinks.fundingTemplateLink.trim(),
-      udyamCertLink: docLinks.udyamCertLink.trim(),
-      bankProofLink: docLinks.bankProofLink.trim(),
-      prototypeLink: docLinks.prototypeLink.trim(),
-      data: {
-        ...curData,
-        pitchLink: docLinks.pitchLink.trim(),
-        consentLetterLink: docLinks.consentLetterLink.trim(),
-        fundingTemplateLink: docLinks.fundingTemplateLink.trim(),
-        udyamCertLink: docLinks.udyamCertLink.trim(),
-        bankProofLink: docLinks.bankProofLink.trim(),
-        prototypeLink: docLinks.prototypeLink.trim(),
-        consentLetter: Boolean(docLinks.consentLetterLink.trim()),
-        fundingTemplate: Boolean(docLinks.fundingTemplateLink.trim())
-      }
-    }, 'Document Drive Links');
-  };
-
   return (
     <div>
       <div className="page-head">
@@ -353,8 +349,7 @@ const MyDetails = () => {
           { id: 'personal', label: '1. Personal & Contact', isMissing: !app.email },
           { id: 'academic', label: '2. Academic Info', isMissing: !app.rollNumber },
           { id: 'idea', label: '3. Startup Innovation', isMissing: !app.problemStatement },
-          { id: 'registration', label: '4. MSME & Registration', isMissing: false },
-          { id: 'documents', label: '5. Document Drive Links', isMissing: !app.pitchLink }
+          { id: 'registration', label: '4. MSME & Registration', isMissing: false }
         ].map(tab => (
           <button
             key={tab.id}
@@ -573,18 +568,6 @@ const MyDetails = () => {
               </select>
             </div>
 
-            <div className="form-field">
-              <label>Grant Funding Requested (₹)</label>
-              <input
-                type="number"
-                min="1000"
-                max="300000"
-                value={ideaData.fundingRequested}
-                onChange={e => setIdeaData({ ...ideaData, fundingRequested: e.target.value })}
-              />
-              <div className="hint">Max sanction grant: ₹3,00,000</div>
-            </div>
-
             <div className="form-field span-2">
               <label>Problem Statement (What real problem does your startup solve?) <span className="req">*</span></label>
               <textarea
@@ -624,7 +607,7 @@ const MyDetails = () => {
               MSME Udyam &amp; Legal Entity Registration
             </h3>
             <p style={{ fontSize: '12.5px', color: 'var(--slate-500)', margin: 0 }}>
-              Government MSME Udyam registration is required before sanction disbursement.
+              Government MSME Udyam registration is required before phase releases.
             </p>
           </div>
 
@@ -681,52 +664,6 @@ const MyDetails = () => {
         </form>
       )}
 
-      {/* ── TAB 5: DOCUMENT DRIVE LINKS ── */}
-      {activeTab === 'documents' && (
-        <form className="card" style={{ padding: '24px', maxWidth: '720px', background: '#fff' }} onSubmit={handleSaveDriveLinks}>
-          <div style={{ marginBottom: '16px' }}>
-            <h3 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: '0 0 4px 0' }}>
-              Specific Document Drive Links
-            </h3>
-            <p style={{ fontSize: '12.5px', color: 'var(--slate-500)', margin: 0 }}>
-              Attach your Google Drive / OneDrive links for each required document. Make sure sharing is set to "Anyone with the link can view".
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', marginBottom: '20px' }}>
-            {STUDENT_DOCUMENT_SPECS.map(spec => (
-              <div key={spec.key} className="form-field">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                  <label style={{ margin: 0, fontWeight: 700 }}>{spec.name}</label>
-                  {docLinks[spec.key] && (
-                    <a
-                      href={docLinks[spec.key]}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{ fontSize: '11.5px', color: 'var(--cyan-700)', fontWeight: 600, textDecoration: 'none' }}
-                    >
-                      Test Link ↗
-                    </a>
-                  )}
-                </div>
-                <input
-                  type="url"
-                  placeholder="https://drive.google.com/file/d/.../view"
-                  value={docLinks[spec.key] || ''}
-                  onChange={e => setDocLinks({ ...docLinks, [spec.key]: e.target.value })}
-                />
-                <div className="hint">{spec.desc}</div>
-              </div>
-            ))}
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <button type="submit" className="btn btn-primary">
-              <Icon name="save" size={14} /> Save All Drive Links
-            </button>
-          </div>
-        </form>
-      )}
     </div>
   );
 };

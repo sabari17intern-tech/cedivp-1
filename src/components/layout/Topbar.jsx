@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Icon from '../common/Icon';
-import { fmtRelative, stageIndex, resolveStudentApplication } from '../../services/utils';
+import { fmtRelative, stageIndex, resolveStudentApplication, notificationVisibleToStudent, studentDisplayName } from '../../services/utils';
+import { displayIdea } from '../../services/reportUtils';
 
 const Topbar = ({ onToggleSidebar }) => {
   const { db, currentUser, navigate, openDrawer, openModal, markNotificationRead } = useAuth();
@@ -16,25 +17,10 @@ const Topbar = ({ onToggleSidebar }) => {
   const isAdmin = currentUser.role === 'admin';
 
   // Find student's application if applicant
-  const userApp = !isAdmin ? resolveStudentApplication(db.applications, currentUser) : null;
+  const userApp = !isAdmin ? resolveStudentApplication(db.applications, currentUser, db.members) : null;
 
   // Filter relevant notifications
-  const relevantNotifs = (db.notifications || []).filter(n => {
-    if (isAdmin) return true;
-    if (!userApp) return true;
-    if (!n.targetType || n.targetType === 'all') return true;
-    if (n.targetType === 'batch' && (userApp.batch === n.targetValue || String(userApp.createdDate).slice(0, 4) === n.targetValue)) return true;
-    if (n.targetType === 'stage') {
-      if (n.targetValue === 'completed_ced_evaluation') {
-        return userApp.rounds?.r1?.status === 'selected' || stageIndex(userApp.stage) > stageIndex('ced_evaluation');
-      }
-      return userApp.stage === n.targetValue;
-    }
-    if (n.targetType === 'individual') {
-      return n.targetValue === userApp.applicationId || n.targetValue === userApp.phone || n.targetValue === currentUser?.username;
-    }
-    return true;
-  });
+  const relevantNotifs = (db.notifications || []).filter(n => isAdmin || notificationVisibleToStudent(n, userApp, currentUser));
 
   const unreadCount = relevantNotifs.filter(n => {
     if (isAdmin) return !n.read;
@@ -65,7 +51,7 @@ const Topbar = ({ onToggleSidebar }) => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const effectiveName = (!isAdmin && userApp?.applicantName) ? userApp.applicantName : (currentUser.name || 'User');
+  const effectiveName = (!isAdmin && userApp) ? studentDisplayName(userApp, currentUser) : (currentUser.name || 'User');
   const initials = effectiveName
     ? effectiveName.split(' ').filter(Boolean).map(w => w[0]).slice(0, 2).join('').toUpperCase()
     : 'U';
@@ -86,12 +72,13 @@ const Topbar = ({ onToggleSidebar }) => {
         <Icon name="menu" size={22} />
       </button>
 
+      {isAdmin && (
       <div className="topbar-search" ref={searchRef}>
         <Icon name="search" />
         <input
           type="text"
           className="topbar-search-input"
-          placeholder="Search Grant ID, name, phone, idea..."
+          placeholder="Search name, ID, phone…"
           value={searchQuery}
           onChange={(e) => {
             setSearchQuery(e.target.value);
@@ -117,7 +104,7 @@ const Topbar = ({ onToggleSidebar }) => {
                   }}
                 >
                   <div className="t1">{app.applicantName} ({app.applicationId})</div>
-                  <div className="t2">{app.ideaName || 'No idea name'} &middot; {app.phone}</div>
+                  <div className="t2">{displayIdea(app) || 'No idea name'} &middot; {app.phone}</div>
                 </div>
               ))
             ) : (
@@ -126,6 +113,7 @@ const Topbar = ({ onToggleSidebar }) => {
           </div>
         )}
       </div>
+      )}
 
       <div className="topbar-right" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
         {isAdmin && (

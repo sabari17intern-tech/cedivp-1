@@ -1,5 +1,5 @@
 import { supabase } from './supabase.js';
-import { pad, todayISO, DEFAULT_BATCHES, CURRENT_BATCH, STAGES, STAGE_MAP, STAGE_KEYS, stageIndex, normalizePhone10 } from './utils.js';
+import { pad, todayISO, DEFAULT_BATCHES, CURRENT_BATCH, STAGES, STAGE_MAP, STAGE_KEYS, stageIndex, normalizeStage, normalizePhone10, normalizeEmail, memberBelongsToApp } from './utils.js';
 import initialData from './initialData.json' with { type: 'json' };
 
 export const DB_KEY = 'sharan_ivp_db_v6';
@@ -110,19 +110,6 @@ export function emptyDB() {
   };
 }
 
-export const LEGACY_STAGE_MAP = {
-  application: 'registration',
-  ced_verification: 'data_collection',
-  funding_application: 'ced_final',
-  edi_forwarding: 'grant_review',
-  ced_pitching: 'ced_final',
-  ced_decision: 'ced_final',
-  pitching: 'ced_evaluation',
-  phase1: 'grant_phase1',
-  phase2: 'grant_phase2',
-  phase3: 'grant_phase3'
-};
-
 export function repairDB(db) {
   if (!db) return emptyDB();
   let fixed = 0;
@@ -169,10 +156,10 @@ export function repairDB(db) {
     }
 
     if (!STAGE_MAP[a.stage]) {
-      a.stage = LEGACY_STAGE_MAP[a.stage] || 'registration';
+      // e.g. retired stage keys → Registration
+      a.stage = normalizeStage(a.stage);
       fixed++;
     }
-    if (!a.bootcamp) { a.bootcamp = { attended: false, date: '', remarks: '' }; fixed++; }
     if (!a.data) { a.data = { consentLetter: false, fundingTemplate: false, msmeRegistered: false, msmeNumber: '', status: 'pending', submittedDate: '' }; fixed++; }
     if (!a.rounds) { a.rounds = {}; fixed++; }
     if (a.rounds.r1 && (a.rounds.r1.scoreOutOf10 !== undefined || a.rounds.r1.total !== undefined || a.rounds.r1.status)) {
@@ -214,7 +201,6 @@ export function repairDB(db) {
       }
     }
     if (!a.finalEval) { a.finalEval = { status: 'pending', decision: '', remarks: '', date: '' }; fixed++; }
-    if (!a.bank) { a.bank = { accountName: '', accountNumber: '', bankName: '', ifscCode: '', branch: '' }; fixed++; }
     if (!a.registration) { a.registration = { udyamNumber: (a.data && a.data.msmeNumber) || '', gstNumber: '', panNumber: '', registrationType: '' }; fixed++; }
     if (!a.edi) { a.edi = { status: 'not_submitted', grantReviewAppId: '', decisionDate: '', remarks: '' }; fixed++; }
     if (!a.grant) {
@@ -271,7 +257,7 @@ export function repairDB(db) {
           : null;
         const linkedBelongsToUser = linkedApp && (
           normalizePhone10(linkedApp.phone) === cleanPhone ||
-          (existingUser.email && linkedApp.email && existingUser.email.trim().toLowerCase() === linkedApp.email.trim().toLowerCase()) ||
+          (normalizeEmail(existingUser.email) && normalizeEmail(existingUser.email) === normalizeEmail(linkedApp.email)) ||
           (!isPlaceholder(existingUser.name) && !isPlaceholder(linkedApp.applicantName) && existingUser.name.trim().toLowerCase() === linkedApp.applicantName.trim().toLowerCase())
         );
         if (!existingUser.linkedApplicationId || !linkedBelongsToUser) {
@@ -300,16 +286,28 @@ export function repairDB(db) {
   // Also sync any members who have valid 10-digit phones
   (db.members || []).forEach(m => {
     const cleanPhone = normalizePhone10(m.phone);
-    if (cleanPhone && cleanPhone.length === 10 && !db.users.some(u => u.username === cleanPhone)) {
+    if (!cleanPhone || cleanPhone.length !== 10) return;
+    // Co-founders added under a team are linked to the team's application
+    const teamApp = (m.teamId && m.active !== false)
+      ? db.applications.find(a => a.teamId === m.teamId || a.applicationId === m.teamId)
+      : null;
+    const ownApp = db.applications.find(a => normalizePhone10(a.phone) === cleanPhone);
+    const existing = db.users.find(u => u.username === cleanPhone);
+    if (!existing) {
       db.users.push({
         username: cleanPhone,
         password: cleanPhone.slice(-3) + '@ced',
         name: m.fullName || 'Student Founder',
         role: 'applicant',
-        linkedApplicationId: '',
+        linkedApplicationId: (!ownApp && teamApp) ? teamApp.applicationId : '',
         linkedMemberId: m.memberId,
         phone: cleanPhone
       });
+      fixed++;
+    } else if (!ownApp && teamApp && existing.role === 'applicant' && existing.linkedApplicationId !== teamApp.applicationId) {
+      existing.linkedApplicationId = teamApp.applicationId;
+      existing.linkedMemberId = m.memberId;
+      if (m.fullName && isPlaceholder(existing.name)) existing.name = m.fullName;
       fixed++;
     }
   });
@@ -322,8 +320,8 @@ export function repairDB(db) {
       if (linkedApp) {
         const uPhone = normalizePhone10(u.phone) || normalizePhone10(u.username);
         const aPhone = normalizePhone10(linkedApp.phone);
-        const uEmail = u.email ? String(u.email).trim().toLowerCase() : '';
-        const aEmail = linkedApp.email ? String(linkedApp.email).trim().toLowerCase() : '';
+        const uEmail = normalizeEmail(u.email);
+        const aEmail = normalizeEmail(linkedApp.email);
         const uName = !isPlaceholder(u.name) ? String(u.name).trim().toLowerCase() : '';
         const aName = !isPlaceholder(linkedApp.applicantName) ? String(linkedApp.applicantName).trim().toLowerCase() : '';
         const phoneMatch = Boolean(uPhone && aPhone && uPhone === aPhone);
@@ -331,9 +329,10 @@ export function repairDB(db) {
         const phoneConflicts = Boolean(uPhone && aPhone && uPhone !== aPhone);
         const emailConflicts = Boolean(uEmail && aEmail && uEmail !== aEmail);
         const nameMatch = Boolean(!phoneConflicts && !emailConflicts && uName && aName && uName === aName);
-        if (!phoneMatch && !emailMatch && !nameMatch && (uPhone || uEmail || uName)) {
+        const teamMatch = Boolean(uPhone && (db.members || []).some(m => normalizePhone10(m.phone) === uPhone && memberBelongsToApp(m, linkedApp)));
+        if (!phoneMatch && !emailMatch && !nameMatch && !teamMatch && (uPhone || uEmail || uName)) {
           const ownApp = (uPhone && db.applications.find(a => normalizePhone10(a.phone) === uPhone)) ||
-            (uEmail && db.applications.find(a => a.email && String(a.email).trim().toLowerCase() === uEmail)) ||
+            (uEmail && db.applications.find(a => normalizeEmail(a.email) === uEmail)) ||
             null;
           u.linkedApplicationId = ownApp ? ownApp.applicationId : '';
           u.linkedMemberId = ownApp ? (ownApp.memberId || '') : '';

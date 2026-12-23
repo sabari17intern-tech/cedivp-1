@@ -1,98 +1,89 @@
-# CED Grant Management System — Anna University
+# CED Grant Management — Anna University
 
-> **Centre for Entrepreneurship Development (CED), Anna University**  
-> Complete web portal for end-to-end management of the Innovation Voucher Programme (IVP) & Student Startup Grants.
+Web app (installable PWA) for the **Innovation Voucher Programme (IVP)** run by the
+Centre for Entrepreneurship Development (CED), Anna University.
 
----
+## Workflow
 
-## 🌟 Key Features
+The pipeline starts at Registration:
 
-### 🏢 Administrator Portal
-- **Grant Workflow Pipeline**: Full lifecycle tracking across 10 stages from initial application to final tranche disbursements.
-- **Reviewer Assignment & Scoring**:
-  - Panel evaluators (e.g. Arun Kumar R, Sakthivel S) with individual criterion scores, remarks, and approval statuses.
-  - Team/Reviewer evaluation dashboard detailing who evaluated whom and when.
-- **Targeted Notification Broadcast**:
-  - Broadcast urgent notices or bulletins to all startups, specific cohorts/batches (e.g. Batch 2026-27), pipeline stages (e.g. *Students who completed CED Evaluation*), or individual students.
-- **Documents & Drive Links Central Repository**:
-  - Centralized tracking for:
-    1. Presentation Pitch Deck
-    2. College Consent & Bonafide Letter
-    3. Detailed Budget & Funding Template
-    4. MSME Udyam Registration Certificate
-    5. Bank Passbook / Cancelled Cheque Proof (DBT)
-    6. Working Prototype Demo Video / CAD Drive Folder
-  - Quick "Open Link", "Copy Link", and inline Drive link update tools.
-- **Full Startup Directory & Drawer**:
-  - Comprehensive 5-tab startup drawer with WhatsApp direct connect, print/save PDF, stage advancing, and milestone release tracking.
-- **Excel Import & Export**: One-click import and export of applicants and scores.
-- **Soft Delete & Trash Recovery**: Recycle bin in Settings with full restore capability.
+1. Registration
+2. CED Evaluation — Round 1 pitching (Arun Kumar R), Round 2 (Sakthivel S); every attempt is kept (1st, 2nd …)
+3. Data Collection
+4. CED Final Evaluation
+5. Grant Review (EDI)
+6. Voucher 1 (approval / sanction)
+7. Phase 1 → 8. Phase 2 → 9. Phase 3 grant release
+10. Voucher 2 (completed)
 
-### 🎓 Student Founder Portal
-- **Simple, Uniform Student Authentication**:
-  - Phone number as username.
-  - Password fixed to the last 4 digits of phone number + `ivp` (e.g. `9443533618` → password `3618ivp`).
-- **7-Stage Incubation Roadmap**:
-  - Complete visibility into all 7 incubation milestones with an active **"YOU ARE HERE"** indicator, percentage progress, and completion checks.
-- **Reviewer Evaluation Particulars**:
-  - View individual panel evaluator scores, technical marks, and panel feedback.
-- **Full Profile & Missing Data Entry**:
-  - 6 organized tabs allowing students to fill missing email, roll number, college branch, MSME Udyam details, bank DBT accounts, and Google Drive document links.
-- **My Documents & Drive Links**:
-  - Dedicated page to attach, test, and save Google Drive links for all required grant documents.
-- **Notifications & Bulletins**:
-  - Real-time notification banners and inbox for targeted admin broadcasts.
+## Main features
 
----
+- **Admin:** pipeline, applications, merge duplicate / same-team registrations, evaluations with
+  Google Meet links for pitching, grants and phase releases, notices, reports (all / day / month /
+  startup × summary / one-page / detailed, Excel or PDF), Excel import, trash and restore,
+  weekly automatic backup.
+- **Students:** Home with the next step and marks per attempt, Join Google Meet button, My Application,
+  My Team, Documents (Drive links), Grant, Notifications, Profile. Team members sign in with their own number.
 
-## 🛠️ Tech Stack
-- **Frontend Framework**: React 18, Vite
-- **Styling**: Vanilla CSS with a bespoke, polished design system tailored for Anna University CED.
-- **Icons**: Custom SVG Icon system
-- **Build Tool**: Vite 6 (Fast Refresh & Rollup optimization)
-- **Deployment**: Vercel, Netlify, Cloudflare Pages, or static hosting.
+## Sign-in
 
----
+- **Admin:** username `admin`, password `admin123`
+- **Student / team member:** own mobile number; password = last 3 digits of the number + `@ced`
+  (e.g. `9876543210` → `210@ced`)
 
-## 🚀 Getting Started
+## Run locally
 
-### Prerequisites
-- Node.js (v18 or higher recommended)
-- npm or yarn
-
-### Installation
 ```bash
-# Clone the repository
-git clone https://github.com/GurusharanS0906/CEDIVP.git
-
-# Navigate into project directory
-cd CEDIVP
-
-# Install dependencies
 npm install
-
-# Start development server
-npm run dev
+npm run dev        # http://localhost:3000
+npm run build      # production files in dist/
 ```
-The application will run locally at `http://localhost:3000/`.
 
-### Production Build
+Copy `.env.example` to `.env` and fill in the Supabase URL and anon key.
+
+## Database (Supabase)
+
+- `database/schema.sql`: creates the tables (run once in the Supabase SQL editor).
+- `database/enable_realtime.sql`: optional; streams changes made in the Supabase dashboard to the app.
+- The live data is stored in `ivp_app_state` row `id = 1`. The weekly backup copy is stored in row `id = 2`.
+
+## Pitch decks and reports on Google Drive
+
+Students upload their pitch deck (PPT, PPTX or PDF, up to 25 MB) on the **Pitch Deck** page. The file goes
+straight into the shared CED folder (`https://drive.google.com/drive/folders/1uW33s_j7C4qc6xMVlOWj1HCdLxOsSglu`),
+in a sub-folder named after the Grant ID. Nothing about the file is stored in Supabase: the student page, the
+admin **Pitch Decks** page and the startup drawer read the list from Drive each time.
+Reports → **Save Excel to Drive** puts report files in the main folder.
+
+One-time set-up:
+
+1. Open <https://script.google.com> with an account that can edit that folder → **New project**.
+2. Paste the contents of `database/drive-upload.gs`.
+3. **Deploy → New deployment → Web app**: *Execute as* **Me**, *Who has access* **Anyone**. Authorise it.
+4. Copy the Web app URL (ends in `/exec`) and paste it in the app under **Settings → Google Drive**.
+
+After changing the script later: **Deploy → Manage deployments → Edit → New version**.
+
+Anyone holding that URL can add files and see the list of pitch-deck links (not delete anything), and uploaded
+decks are set to "anyone with the link can view" so reviewers can open them. Keep the URL in Settings only.
+
+## Tests
+
 ```bash
-npm run build
+npm test           # report helpers, graph rule, duplicate merge, Drive helpers
 ```
-The optimized production bundle will be generated in the `dist/` directory.
+
+## Folder layout
+
+```
+database/   Supabase set-up scripts
+public/     logo, PWA manifest, service worker
+src/        React app (pages, components, services, context)
+```
+
+## Deploy
+
+Netlify (`netlify.toml`) runs `npm run build` and publishes `dist/`.
 
 ---
-
-## 🔐 Demo Credentials
-- **Admin Portal**:
-  - Username: `admin`
-  - Password: `adminivp` or `admin123`
-- **Student Portal**:
-  - Mobile: Any registered student phone number (e.g. `9443533618`)
-  - Password: Last 4 digits of phone + `ivp` (e.g. `3618ivp`)
-
----
-
-## 📄 License
-Centre for Entrepreneurship Development (CED), Anna University, Chennai. All rights reserved.
+© Centre for Entrepreneurship Development (CED), Anna University, Chennai.
